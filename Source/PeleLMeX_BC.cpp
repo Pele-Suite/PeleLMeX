@@ -465,49 +465,7 @@ PeleLM::fillpatch_state(
 
   const int nCompState = (m_incompressible) != 0 ? AMREX_SPACEDIM : NVAR;
 
-  if (m_use_inlet_from_plane != 0) {
-    const auto bcrec = fetchBCRecArray(XVEL, XVEL + AMREX_SPACEDIM);
-    const auto domain = geom[lev].Domain();
-    const int idir = m_inlet_plane_dir;
-    auto face_is_recycling_inflow = [=](int is_hi) -> bool {
-      for (int n = 0; n < AMREX_SPACEDIM; ++n) {
-        const auto& vbc = bcrec[n];
-        const int bctype = (is_hi != 0) ? vbc.hi(idir) : vbc.lo(idir);
-        if (bctype != amrex::BCType::ext_dir) {
-          return false;
-        }
-      }
-      return true;
-    };
-    const bool zero_lo = face_is_recycling_inflow(0);
-    const bool zero_hi = face_is_recycling_inflow(1);
-    if (zero_lo || zero_hi) {
-
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
-#endif
-      for (amrex::MFIter mfi(a_state); mfi.isValid(); ++mfi) {
-        const amrex::Box& vbx = mfi.validbox();
-        const amrex::Box& gbx = mfi.fabbox();
-        if (zero_lo && vbx.smallEnd(idir) == domain.smallEnd(idir)) {
-          amrex::Box lobx = gbx;
-          lobx.setBig(idir, vbx.smallEnd(idir) - 1);
-          if (lobx.ok()) {
-            a_state[mfi].setVal<amrex::RunOn::Device>(
-              0.0, lobx, VELX, AMREX_SPACEDIM);
-          }
-        }
-        if (zero_hi && vbx.bigEnd(idir) == domain.bigEnd(idir)) {
-          amrex::Box hibx = gbx;
-          hibx.setSmall(idir, vbx.bigEnd(idir) + 1);
-          if (hibx.ok()) {
-            a_state[mfi].setVal<amrex::RunOn::Device>(
-              0.0, hibx, VELX, AMREX_SPACEDIM);
-          }
-        }
-      }
-    }
-  }
+  zeroRecyclingInflowGhostVel(a_state, VELX, lev);
 
   fillTurbInflow(a_state, VELX, lev, a_time);
 
@@ -515,12 +473,13 @@ PeleLM::fillpatch_state(
     fillFromRecyclingPlane(a_state, 0, lev);
   }
 
+  const auto sid = prepareStateInflow(a_time);
   const StateFill fill(
     PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
       lprobparm, lpmfdata, m_nAux,
       static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
       m_inlet_plane_dir, recycFull, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
+    sid, turb_inflow.get(), &state_inflow->map_h);
   if (lev == 0) {
     amrex::PhysBCFunct<StateFill> bndry_func(
       geom[lev], fetchBCRecArray(0, nCompState), fill);
@@ -536,8 +495,17 @@ PeleLM::fillpatch_state(
     // to the legacy interpolator when mesh mapping is off or unavailable.
     auto* mapper = getInterpolator(1, lev - 1);
 
+    // The coarse functor fills AMReX's temporary coarse patch, on which no
+    // inflow velocity is preloaded: only the mean from bcnormal applies there.
+    // State inflow samples its file, not the ghost cells, so it is kept.
+    const StateFill crse_fill(
+      PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
+        lprobparm, lpmfdata, m_nAux, /*do_turbInflow=*/0,
+        /*do_inletFromPlane=*/0, m_inlet_plane_dir, /*recycling_full=*/0,
+        m_map_eval},
+      sid, turb_inflow.get(), &state_inflow->map_h);
     amrex::PhysBCFunct<StateFill> crse_bndry_func(
-      geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
+      geom[lev - 1], fetchBCRecArray(0, nCompState), crse_fill);
     amrex::PhysBCFunct<StateFill> fine_bndry_func(
       geom[lev], fetchBCRecArray(0, nCompState), fill);
     FillPatchTwoLevels(
@@ -1014,6 +982,8 @@ PeleLM::fillcoarsepatch_state(
 
   const int nCompState = (m_incompressible) != 0 ? AMREX_SPACEDIM : NVAR;
 
+  zeroRecyclingInflowGhostVel(a_state, VELX, lev);
+
   fillTurbInflow(a_state, VELX, lev, a_time);
 
   if (m_use_inlet_from_plane != 0) {
@@ -1027,14 +997,23 @@ PeleLM::fillcoarsepatch_state(
   // MakeNewLevelFromCoarse / RemakeLevel.
   auto* mapper = getInterpolator(m_regrid_interp_method, lev - 1);
 
+  const auto sid = prepareStateInflow(a_time);
   const StateFill fill(
     PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
       lprobparm, lpmfdata, m_nAux,
       static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
       m_inlet_plane_dir, recycFull, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
+    sid, turb_inflow.get(), &state_inflow->map_h);
+  // No inflow velocity is preloaded on the temporary coarse patch (see
+  // fillpatch_state)
+  const StateFill crse_fill(
+    PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
+      lprobparm, lpmfdata, m_nAux, /*do_turbInflow=*/0,
+      /*do_inletFromPlane=*/0, m_inlet_plane_dir, /*recycling_full=*/0,
+      m_map_eval},
+    sid, turb_inflow.get(), &state_inflow->map_h);
   amrex::PhysBCFunct<StateFill> crse_bndry_func(
-    geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
+    geom[lev - 1], fetchBCRecArray(0, nCompState), crse_fill);
   amrex::PhysBCFunct<StateFill> fine_bndry_func(
     geom[lev], fetchBCRecArray(0, nCompState), fill);
   InterpFromCoarseLevel(
@@ -1171,6 +1150,8 @@ PeleLM::setInflowBoundaryVel(
   BL_PROFILE("PeleLMeX::setInflowBoundaryVel()");
 
   const amrex::Real time = getTime(lev, a_time);
+
+  zeroRecyclingInflowGhostVel(a_vel, 0, lev);
 
   fillTurbInflow(a_vel, 0, lev, time);
 
@@ -1361,6 +1342,52 @@ PeleLM::prepareStateInflow(const amrex::Real a_time)
   AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     sid.p_amb > 0.0, "state inflow: ambient pressure not set yet");
   return sid;
+}
+
+void
+PeleLM::zeroRecyclingInflowGhostVel(
+  amrex::MultiFab& a_vel, const int vel_comp, const int lev)
+{
+  if (m_use_inlet_from_plane == 0) {
+    return;
+  }
+  const auto velBCRec = fetchBCRecArray(VELX, AMREX_SPACEDIM);
+  const amrex::Box& domain = geom[lev].Domain();
+  const int idir = m_inlet_plane_dir;
+  // An inflow face has every velocity component ext_dir
+  bool zero_lo = true;
+  bool zero_hi = true;
+  for (const auto& bc : velBCRec) {
+    zero_lo = zero_lo && bc.lo(idir) == amrex::BCType::ext_dir;
+    zero_hi = zero_hi && bc.hi(idir) == amrex::BCType::ext_dir;
+  }
+  if (!zero_lo && !zero_hi) {
+    return;
+  }
+
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+  for (amrex::MFIter mfi(a_vel); mfi.isValid(); ++mfi) {
+    const amrex::Box& vbx = mfi.validbox();
+    const amrex::Box& gbx = mfi.fabbox();
+    if (zero_lo && vbx.smallEnd(idir) == domain.smallEnd(idir)) {
+      amrex::Box lobx = gbx;
+      lobx.setBig(idir, vbx.smallEnd(idir) - 1);
+      if (lobx.ok()) {
+        a_vel[mfi].setVal<amrex::RunOn::Device>(
+          0.0, lobx, vel_comp, AMREX_SPACEDIM);
+      }
+    }
+    if (zero_hi && vbx.bigEnd(idir) == domain.bigEnd(idir)) {
+      amrex::Box hibx = gbx;
+      hibx.setSmall(idir, vbx.bigEnd(idir) + 1);
+      if (hibx.ok()) {
+        a_vel[mfi].setVal<amrex::RunOn::Device>(
+          0.0, hibx, vel_comp, AMREX_SPACEDIM);
+      }
+    }
+  }
 }
 
 void

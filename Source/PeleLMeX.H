@@ -1553,6 +1553,12 @@ public:
   void reportTurbInflowMaps();
   void reportTurbInflowResolution();
 
+  // Zero the velocity in the ghost cells beyond a recycling inflow face,
+  // transverse corners included, so that everything PeleLMCCFillExtDirState
+  // reads there as preloaded data is defined.  No-op without recycling.
+  void zeroRecyclingInflowGhostVel(
+    amrex::MultiFab& a_vel, const int vel_comp, const int lev);
+
   void fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev);
 
   // Full-mode mass-flux control: rescale the injection buffer's normal
