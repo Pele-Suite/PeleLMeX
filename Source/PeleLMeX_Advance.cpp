@@ -470,7 +470,9 @@ PeleLM::oneSDC(
   addChiIncrement(sdcIter, AmrNewTime, advData);
 
   // MAC projection
-  macProject(AmrOldTime, advData, GetVecOfPtrs(advData->mac_divu));
+  // t^n density: the coefficients only change in the first iteration
+  macProject(
+    AmrOldTime, advData, GetVecOfPtrs(advData->mac_divu), sdcIter == 1);
   if (m_debug_divu_mismatch != 0) {
     for (int lev = 0; lev <= finest_level; ++lev) {
       checkMACDivuMismatch(
