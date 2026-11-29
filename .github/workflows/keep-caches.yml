@@ -4,8 +4,8 @@ name: KeepCaches
 # an access. PelePhysics' KeepCaches restores, twice a week, each of
 # development's caches that nothing has used for 2 days, so PRs still find
 # them when development has had no push for a while; no build runs, and
-# nothing is saved. The caches are saved by PeleLMeX-CI and unitTest runs on
-# development. The ref is the PelePhysics submodule's commit.
+# nothing is saved. The caches are saved by PeleLMeX-CI, unitTest and
+# PeleLMeX_linux runs on development. The ref is the PelePhysics submodule's commit.
 on:
   workflow_dispatch:
   schedule:

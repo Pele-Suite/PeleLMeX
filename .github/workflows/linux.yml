@@ -8,8 +8,15 @@ on:
      branches: [ main, development ]
 
 concurrency:
-  group: ${{ github.ref }}-${{ github.head_ref }}-PeleLMeX_linux
-  cancel-in-progress: true
+  # Only PR runs cancel an older run: on development a cancelled run would
+  # not save its caches. github.ref is refs/pull/<n>/merge for a PR.
+  group: ${{github.workflow}}-${{github.ref}}
+  cancel-in-progress: ${{github.event_name == 'pull_request'}}
+
+# Run steps with bash -eo pipefail.
+defaults:
+  run:
+    shell: bash
 
 # Strict warnings for every GNUmake build, counted in each job's Warnings
 # Report with PelePhysics' logged_make.sh and count_warnings.sh, as
@@ -18,12 +25,17 @@ concurrency:
 # PelePhysics' TurbInflowGenerator) cannot fail them. AMReX's
 # comps/gnu.mak assigns CXXFLAGS, which overrides a CXXFLAGS environment
 # variable; XTRA_CXXFLAGS is appended to it (Tools/GNUMake/Make.defs).
+#
+# Every build compiles through ccache, set up with PelePhysics' actions as in
+# PeleLMeX-CI: each job restores development's cache, and only development
+# saves it. USE_CCACHE reaches the builds that scripts run, too.
 env:
   XTRA_CXXFLAGS: "-Wshadow -Woverloaded-virtual -Wunreachable-code"
   COUNT_WARNINGS: ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/count_warnings.sh
   LOGGED_MAKE: ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/logged_make.sh
   # One log per job, for its builds in every directory.
   BUILD_LOG: ${{github.workspace}}/build-output.txt
+  USE_CCACHE: TRUE
 
 jobs:
   # Build and Run the EB_PipeFlow RegTest with GNU and MPI
@@ -36,6 +48,12 @@ jobs:
         submodules: recursive
     - name: System Dependencies
       run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
+    # Reused (*setup_ccache) by the other jobs.
+    - &setup_ccache
+      name: Set Up Ccache
+      uses: ./Submodules/PelePhysics/.github/actions/setup-ccache
+      with:
+        key: ccache-${{github.workflow}}-${{github.job}}
     - name: Build
       working-directory: ./Exec/RegTests/EB_PipeFlow/
       run: |
@@ -45,9 +63,17 @@ jobs:
       working-directory: ./Exec/RegTests/EB_PipeFlow/
       run: |
         mpirun -n 2 ./PeleLMeX3d.gnu.MPI.ex input.3d-regt amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 amr.n_cell=128 32 32
+    # Trims the cache to what the run used and saves it, from development
+    # only (checked here too, so that a skipped step does not load the action).
+    # Reused (*save_ccache) by the other jobs.
+    - &save_ccache
+      name: Save Ccache
+      if: env.SAVE_CCACHE == 'true'
+      uses: ./Submodules/PelePhysics/.github/actions/save-ccache
     # Warnings in this job's PeleLMeX builds (BUILD_LOG) fail it; the
-    # third-party code they also compile is not counted. Also after a failed
-    # build, to list the warnings before it.
+    # third-party code they also compile is not counted. After Save Ccache,
+    # so that warnings do not stop development saving its cache, and also
+    # after a failed build, to list the warnings before it.
     # Reused (*warnings_report) by the other jobs.
     - &warnings_report
       name: Warnings Report
@@ -64,6 +90,7 @@ jobs:
         submodules: recursive
     - name: System Dependencies
       run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
+    - *setup_ccache
     - name: Build Release
       working-directory: ./Exec/RegTests/SootRadTest/
       run: |
@@ -82,6 +109,7 @@ jobs:
       working-directory: ./Exec/RegTests/SootRadTest/
       run: |
         mpirun -n 2 ./PeleLMeX2d.gnu.DEBUG.MPI.ex soot-rad-2d.inp amr.max_step=2 amr.plot_int=2 amr.check_int=2 amrex.abort_on_unused_inputs=1
+    - *save_ccache
     - *warnings_report
 
   # Build and Run the EB_BackwardStepFlame RegTest with GNU and MPI
@@ -94,6 +122,7 @@ jobs:
         submodules: recursive
     - name: System Dependencies
       run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
+    - *setup_ccache
     - name: Build
       working-directory: ./Exec/RegTests/EB_BackwardStepFlame/
       run: |
@@ -103,6 +132,7 @@ jobs:
       working-directory: ./Exec/RegTests/EB_BackwardStepFlame/
       run: |
         mpirun -n 2 ./PeleLMeX2d.gnu.MPI.ex eb_bfs.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1 mac_proj.verbose=2 mac_proj.atol=5e-11 mac_proj.rtol=5e-11
+    - *save_ccache
     - *warnings_report
 
   # Build and Run the Plasma flamesheet in DEBUG with GNU and MPI
@@ -116,6 +146,7 @@ jobs:
         submodules: recursive
     - name: System Dependencies
       run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
+    - *setup_ccache
     - name: Build
       working-directory: ./Exec/Plasma/FlameSheetIons
       run: |
@@ -125,6 +156,7 @@ jobs:
       working-directory: ./Exec/Plasma/FlameSheetIons
       run: |
         mpirun -n 2 ./PeleLMeX2d.gnu.DEBUG.MPI.PLASMA.ex flamesheet-ions-2d.inp amr.max_step=2 amr.plot_int=-1 amr.check_int=-1 amrex.abort_on_unused_inputs=1
+    - *save_ccache
     - *warnings_report
 
   # Build and Run the TurbInflow RegTest in DEBUG with GNU and MPI
@@ -140,6 +172,7 @@ jobs:
         ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
         sudo apt-get install -y python3-setuptools
         python3 -m pip install --user numpy scipy matplotlib
+    - *setup_ccache
     - name: Build AMReX Tools
       working-directory: ./Submodules/PelePhysics/Submodules/amrex/Tools/Plotfile
       run: make -j $(nproc) programs=fcompare
@@ -219,6 +252,7 @@ jobs:
       run: |
         mpirun -n 2 ./PeleLMeX3d.gnu.MPI.ex input.3d_CoVo_PlaneInput amr.max_step=80 amrex.abort_on_unused_inputs=0
         mpirun -n 2 ./PeleLMeX3d.gnu.MPI.ex input.3d_CoVo_PltInput amr.max_step=120 amrex.abort_on_unused_inputs=0
+    - *save_ccache
     - *warnings_report
 
   # Build and Run the SprayTest RegTest with GNU and MPI
@@ -233,6 +267,7 @@ jobs:
         submodules: recursive
     - name: System Dependencies
       run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
+    - *setup_ccache
     - name: Python
       uses: actions/setup-python@v6
       with:
@@ -272,4 +307,5 @@ jobs:
       working-directory: ./Exec/RegTests/SingleDropEvap
       run: |
         python Validate.py -b -c RungeJP8 -n 2 -r amr.max_step=1000
+    - *save_ccache
     - *warnings_report
