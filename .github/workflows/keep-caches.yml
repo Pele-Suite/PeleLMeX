@@ -1,0 +1,34 @@
+name: KeepCaches
+
+# GitHub evicts a cache after 7 days without access, and a restore counts as
+# an access. PelePhysics' KeepCaches restores, twice a week, each of
+# development's caches that nothing has used for 2 days, so PRs still find
+# them when development has had no push for a while; no build runs, and
+# nothing is saved. The caches are saved by PeleLMeX-CI and unitTest runs on
+# development. The ref is the PelePhysics submodule's commit.
+on:
+  workflow_dispatch:
+  schedule:
+    # 20 minutes after PelePhysics' and before PeleC's, so the three
+    # repositories' runs do not compete for runners.
+    - cron: '20 3 * * 1,4'
+
+jobs:
+  # The ccaches (setup-ccache's path)
+  KeepCaches:
+    permissions:
+      # gh cache list
+      actions: read
+      contents: read
+    # The submodule's commit: bump the two together.
+    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@8970075460b81931c72cc138264d618131f12afe
+  # CPU-CMake-Hypre's Hypre install
+  KeepHypre:
+    permissions:
+      actions: read
+      contents: read
+    # The submodule's commit: bump the two together.
+    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@8970075460b81931c72cc138264d618131f12afe
+    with:
+      key-prefix: hypre-
+      path: ~/.cache/hypre-install
