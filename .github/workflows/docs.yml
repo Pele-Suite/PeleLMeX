@@ -27,27 +27,14 @@ jobs:
           python-version: '3.x'
       - name: Dependencies
         run: |
-          #Currently ignoring doxygen
-          #export DEBIAN_FRONTEND=noninteractive
-          #sudo apt-get update
-          #sudo apt-get install -y --no-install-recommends doxygen graphviz
-          python -m pip install --upgrade pip
           pip install sphinx sphinx_rtd_theme
       - name: Configure
         run: cmake -B${{runner.workspace}}/build-docs ${{github.workspace}}/Docs
+      # Annotates Sphinx's warnings on the .rst files.
+      - uses: ammaraskar/sphinx-problem-matcher@d521df655a8af22fcc69e4f4af8b1f25699ee754 # v1.0
+      # Sphinx runs with -W, so warnings fail the build.
       - name: Build
-        working-directory: ${{runner.workspace}}/build-docs
-        run:  |
-           echo "::add-matcher::.github/problem-matchers/sphinx.json"
-           cmake --build ${{runner.workspace}}/build-docs 2>&1 | tee -a build-output.txt
-      - name: Report
-        working-directory: ${{runner.workspace}}/build-docs
-        run: |
-          echo "::add-matcher::.github/problem-matchers/sphinx.json"
-          egrep "WARNING:|Warning:|warning:|ERROR:|Error:|error:" build-output.txt | sort | uniq | \
-            awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > build-output-warnings.txt
-          cat build-output-warnings.txt
-          exit $(tail -n 1 build-output-warnings.txt | awk '{print $2}')
+        run: cmake --build ${{runner.workspace}}/build-docs
       - name: Upload the site
         if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !github.event.repository.fork
         uses: actions/upload-pages-artifact@v5

@@ -11,6 +11,15 @@ concurrency:
   group: ${{github.ref}}-${{github.head_ref}}-ci
   cancel-in-progress: true
 
+env:
+  # PelePhysics' warning count, shared with PelePhysics' and PeleC's CI: the
+  # compiler diagnostics in a log, outside the submodules and ThirdParty.
+  COUNT_WARNINGS: ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/count_warnings.sh
+  # PelePhysics' make wrapper: copies make's output to BUILD_LOG, with
+  # repository-relative paths for the sources a case names without a
+  # directory, so that the count and the annotations see the right file.
+  LOGGED_MAKE: ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/logged_make.sh
+
 jobs:
   Formatting:
     runs-on: ubuntu-24.04
@@ -26,6 +35,10 @@ jobs:
   CPU-GNUmake:
     needs: Formatting
     runs-on: ubuntu-24.04
+    env:
+      # LOGGED_MAKE's log, relative: each build's report reads the one in
+      # its working directory.
+      BUILD_LOG: build-output.txt
     steps:
       - name: Clone
         uses: actions/checkout@v6
@@ -56,10 +69,9 @@ jobs:
       - name: FlameSheet debug make
         working-directory: ./Exec/RegTests/FlameSheet
         run: |
-          echo "::add-matcher::.github/problem-matchers/gcc.json"
           set -eu -o pipefail
           ccache -z
-          make -j ${{env.NPROCS}} DIM=2 KEEP_BUILDINFO_CPP=TRUE USE_CCACHE=TRUE COMP=gnu USE_MPI=FALSE DEBUG=TRUE 2>&1 | tee -a build-output.txt
+          ${LOGGED_MAKE} -j ${{env.NPROCS}} DIM=2 KEEP_BUILDINFO_CPP=TRUE USE_CCACHE=TRUE COMP=gnu USE_MPI=FALSE DEBUG=TRUE
       - name: FlameSheet ccache report
         working-directory: ./Exec/RegTests/FlameSheet
         run: |
@@ -70,14 +82,7 @@ jobs:
         run: ./PeleLMeX2d.gnu.DEBUG.drm19.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1
       - name: FlameSheet debug report
         working-directory: ./Exec/RegTests/FlameSheet
-        run: |
-          egrep "Warning:|Error:|warning:|error:" build-output.txt \
-            | egrep -v "Submodules/amrex|Submodules/sundials|Submodules/AMReX-Hydro|GNUmakefile|ThirdParty" \
-            | egrep -v "ld: warning:" | sort | uniq \
-            | awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > warnings.txt
-          cat warnings.txt
-          export return=$(tail -n 1 warnings.txt | awk '{print $2}')
-          exit ${return}
+        run: ${COUNT_WARNINGS} build-output.txt
   CPU-CMake:
     needs: Formatting
     runs-on: ${{matrix.os}}
@@ -192,15 +197,7 @@ jobs:
           ccache -s
           du -hs ${{matrix.ccache_cache}}
       - name: Report
-        run: |
-          echo "::add-matcher::.github/problem-matchers/gcc.json"
-          egrep "Warning:|Error:|warning:|error:" ${{runner.workspace}}/build-output.txt \
-            | egrep -v "Submodules/amrex|Submodules/sundials|Submodules/AMReX-Hydro" \
-            | egrep -v "ld: warning:" | egrep -v "lto-wrapper: warning:" | sort | uniq \
-            | awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > ${{runner.workspace}}/build-output-warnings.txt
-          cat ${{runner.workspace}}/build-output-warnings.txt
-          export return=$(tail -n 1 ${{runner.workspace}}/build-output-warnings.txt | awk '{print $2}')
-          exit ${return}
+        run: ${COUNT_WARNINGS} ${{runner.workspace}}/build-output.txt
       - name: Test
         run: |
           cd ${{runner.workspace}}/build-${{matrix.dim}}d-${{matrix.os}}-${{matrix.build_type}}-${{matrix.enable_eb}}; \
@@ -400,15 +397,7 @@ jobs:
           ccache -s
           du -hs ~/.cache/ccache
       - name: Report
-        run: |
-          echo "::add-matcher::.github/problem-matchers/gcc.json"
-          egrep "Warning:|Error:|warning:|error:" ${{runner.workspace}}/build-output.txt \
-            | egrep -v "Submodules/amrex|Submodules/sundials|Submodules/AMReX-Hydro" \
-            | egrep -v "ld: warning:" | egrep -v "lto-wrapper: warning:" | sort | uniq \
-            | awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > ${{runner.workspace}}/build-output-warnings.txt
-          cat ${{runner.workspace}}/build-output-warnings.txt
-          export return=$(tail -n 1 ${{runner.workspace}}/build-output-warnings.txt | awk '{print $2}')
-          exit ${return}
+        run: ${COUNT_WARNINGS} ${{runner.workspace}}/build-output.txt
       #- name: Test
       #  run: |
       #    cd ${{runner.workspace}}/build-${{matrix.dim}}d-${{matrix.enable_eb}}-single; \
@@ -535,7 +524,6 @@ jobs:
           ${{github.workspace}}
       - name: Build
         run: |
-          echo "::add-matcher::.github/problem-matchers/gcc.json"
           ccache -z
           cmake --build ${{runner.workspace}}/build-hip --parallel ${{env.NPROCS}}
       - name: Ccache Report
@@ -659,10 +647,6 @@ jobs:
         run: |
           #set -eu -o pipefail
           cmake --build . --parallel ${{env.NPROCS}} 2>&1 | tee -a clang-tidy-full-report.txt
-          egrep "Warning:|Error:|warning:|error:" clang-tidy-full-report.txt \
-            | egrep -v "Submodules/amrex|Submodules/sundials|Submodules/AMReX-Hydro" \
-            | egrep -v "ld: warning:" | sort | uniq \
-            | awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > clang-tidy-warnings.txt
       - name: Ccache Report
         run: |
           ls ~/.cache
@@ -676,11 +660,7 @@ jobs:
         run: cat clang-tidy-full-report.txt
       - name: Short report
         working-directory: ${{runner.workspace}}/build-clang-tidy
-        run: |
-          echo "::add-matcher::.github/problem-matchers/gcc.json"
-          cat clang-tidy-warnings.txt
-          export return=$(tail -n 1 clang-tidy-warnings.txt | awk '{print $2}')
-          exit ${return}
+        run: ${COUNT_WARNINGS} clang-tidy-full-report.txt
   Lint-codeql:
     needs: Formatting
     runs-on: ubuntu-24.04
