@@ -19,7 +19,7 @@ jobs:
   #  env:
   #    {CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"}
   #  steps:
-  #  - uses: actions/checkout@v6
+  #  - uses: actions/checkout@v7
   #  - name: System Dependencies
   #    run: .github/workflows/dependencies/dependencies_gcc10.sh
   #  - name: Repo Dependencies
@@ -62,7 +62,7 @@ jobs:
     env:
       {CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: System Dependencies
       run: .github/workflows/dependencies/dependencies_gcc10.sh
     - name: Repo Dependencies
@@ -84,7 +84,7 @@ jobs:
     env:
       {CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: Repo Dependencies
       run: |
         Utils/CloneDeps.sh
@@ -116,7 +116,7 @@ jobs:
     env:
       {CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: System Dependencies
       run: .github/workflows/dependencies/dependencies_gcc10.sh
     - name: Repo Dependencies
@@ -139,7 +139,7 @@ jobs:
     env:
       {CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: System Dependencies
       run: .github/workflows/dependencies/dependencies_gcc10.sh
     - name: Repo Dependencies
@@ -161,7 +161,7 @@ jobs:
     env:
       {CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"}
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: System Dependencies
       run: |
         .github/workflows/dependencies/dependencies_gcc10.sh
@@ -262,7 +262,7 @@ jobs:
       CXXFLAGS: "-Werror -Wshadow -Woverloaded-virtual -Wunreachable-code"
       CMLM_VERSION: 0.0.1
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: System Dependencies
       run: |
          .github/workflows/dependencies/dependencies_gcc10.sh
