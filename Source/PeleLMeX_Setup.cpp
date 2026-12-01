@@ -1883,10 +1883,11 @@ PeleLM::evaluateSetup()
       the_same_box);
   }
 
-  // advection terms: every state component but temperature and RhoRT
-  // (unused); the components after RhoRT move down two slots
+  // advection terms: velocity, density, species and RhoH. Evaluate does not
+  // compute the temperature, RhoRT or later components (nE and PhiV, soot
+  // moments, ODE quantities).
   {
-    amrex::Vector<std::string> var_names(NVAR - 2);
+    amrex::Vector<std::string> var_names(TEMP);
     AMREX_D_TERM(
       var_names[VELX] = "A(VELX)";, var_names[VELY] = "A(VELY)";
       , var_names[VELZ] = "A(VELZ)");
@@ -1895,13 +1896,10 @@ PeleLM::evaluateSetup()
       var_names[FIRSTSPEC + n] = "A(" + spec_names[n] + ")";
     }
     var_names[RHOH] = "A(RhoH)";
-    for (const auto& [idx, name] : stateComponents) {
-      if (idx > RHORT) {
-        var_names[idx - 2] = "A(" + name + ")";
-      }
-    }
+    static_assert(
+      RHOH == TEMP - 1, "advTerm layout assumes RhoH precedes TEMP");
     evaluate_lst.add(
-      "advTerm", amrex::IndexType::TheCellType(), NVAR - 2, var_names,
+      "advTerm", amrex::IndexType::TheCellType(), TEMP, var_names,
       the_same_box);
   }
 

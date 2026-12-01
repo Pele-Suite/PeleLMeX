@@ -186,10 +186,10 @@ PeleLM::MLevaluate(
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> aliasMF(finest_level + 1);
     for (int lev = 0; lev <= finest_level; ++lev) {
       aliasMF[lev] = std::make_unique<amrex::MultiFab>(
-        *a_MFVec[lev], amrex::make_alias, a_comp, NVAR - 2);
+        *a_MFVec[lev], amrex::make_alias, a_comp, TEMP);
     }
     evaluateAdvectionTerms(GetVecOfPtrs(aliasMF));
-    nComp = NVAR - 2;
+    nComp = TEMP;
   } else if (a_var == "chemTest") {
     // 'Old' chemical state (rhoYs + rhoH + T) and adv/diff forcing for chem.
     // integration Replicate most of the advance function Copy the state
@@ -425,6 +425,10 @@ PeleLM::evaluateAdvectionTerms(
   // Init SDC iteration
   copyTransportOldToNew();
   copyDiffusionOldToNew(diffData);
+#ifdef PELE_USE_PLASMA
+  // The charged species are advected with umac plus their drift velocity
+  ionDriftVelocity(advData);
+#endif
 
   // Compute the instantaneous reaction rate
   // on Old state
@@ -459,15 +463,11 @@ PeleLM::evaluateAdvectionTerms(
   // Compute t^{n+1/2} velocity advection term
   computeVelocityAdvTerm(advData);
 
-  // Copy AofS into outgoing container, skip Temperature and RhoRT
-  static_assert(RHORT == TEMP + 1, "advTerm layout assumes RHORT follows TEMP");
-  constexpr int nAfterRhoRT = NVAR - RHORT - 1;
+  // Copy AofS into outgoing container: velocity, density, species and RhoH,
+  // the components computed above. The components after RhoRT (nE and PhiV,
+  // soot moments, ODE quantities) are not computed here.
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(*a_advTerms[lev], advData->AofS[lev], 0, 0, TEMP, 0);
-    if (nAfterRhoRT > 0) {
-      amrex::MultiFab::Copy(
-        *a_advTerms[lev], advData->AofS[lev], RHORT + 1, TEMP, nAfterRhoRT, 0);
-    }
   }
 
   // Reset state
