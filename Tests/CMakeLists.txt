@@ -316,6 +316,12 @@ endfunction(add_test_spray)
 
 if(NOT PELE_ENABLE_EB)
   add_test_r(flamesheet-drm19-${PELE_DIM}d FlameSheet)
+  if(PELE_DIM EQUAL 2)
+    # I_R extrapolation: variable dt, history warm-up and reset on regrid
+    # and restart, limiter, per-box switch-off
+    add_test_r(flamesheet-irx-${PELE_DIM}d FlameSheet)
+    add_test_r(flamesheet-irx-restart-${PELE_DIM}d FlameSheet RESTART_STEP 5)
+  endif()
   add_test_r(hotbubble-${PELE_DIM}d HotBubble)
   add_test_r(passive-scalar-${PELE_DIM}d PassiveScalar)
   add_test_rv(covo-${PELE_DIM}d PeriodicCases)
@@ -346,6 +352,12 @@ else()
     add_test_rt(composition-test-${PELE_DIM}d EB_ODEQty)
     add_test_r(eb_bfs EB_BackwardStepFlame)
     add_test_r(eb_bfs_pp EB_BackwardStepFlame)
+    if(PELE_ENABLE_HYPRE)
+      # AMReX's composite solvers (hypre, AlgMG) with EB: the projections,
+      # the scalar diffusion (isothermal EB) and the velocity diffusion
+      add_test_r(eb_bfs_composite EB_BackwardStepFlame)
+      add_test_r(eb-cylinder-composite-${PELE_DIM}d EB_FlowPastCylinder)
+    endif()
     # Recycling-plane inflow capability (PeleLM::fillFromRecyclingPlane)
     add_test_r(eb_bfs_recycle_off     EB_BackwardStepFlame)
     add_test_r(eb_bfs_recycle_basic   EB_BackwardStepFlame)
