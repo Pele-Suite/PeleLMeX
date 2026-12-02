@@ -2,12 +2,10 @@
 #include "PeleLMeX.H"
 #include "PeleLMeX_K.H"
 #include "PeleLMeX_DeriveFunc.H"
-#include "PeleLMeX_Utils.H"
 
 #include <PelePhysics.H>
 #include <mechanism.H>
 #ifdef AMREX_USE_EB
-#include <AMReX_EBFabFactory.H>
 #include <AMReX_EBFArrayBox.H>
 #endif
 

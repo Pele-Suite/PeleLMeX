@@ -3,11 +3,9 @@
 #include <PeleLMeX_Utils.H>
 #include <PeleLMeX_K.H>
 #include <PeleLMeX_DiffusionOp.H>
-#include <AMReX_PlotFileUtil.H>
 #include <memory>
 
 #ifdef AMREX_USE_EB
-#include <AMReX_EB_utils.H>
 #include <AMReX_EBFArrayBox.H>
 #endif
 

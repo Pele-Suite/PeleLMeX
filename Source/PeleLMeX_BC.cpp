@@ -7,8 +7,6 @@
 #include <memory>
 #include <queue>
 #ifdef AMREX_USE_EB
-#include <AMReX_EBInterpolater.H>
-#include <AMReX_EB2.H>
 #include <AMReX_EBFArrayBox.H>
 #include <AMReX_EBFabFactory.H>
 #endif

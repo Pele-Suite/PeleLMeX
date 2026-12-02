@@ -9,8 +9,6 @@
 #include "PelePhysics.H"
 #include <PltFileManager.H>
 #include <AMReX_ParmParse.H>
-#include <PeleLMeX_BCfill.H>
-#include <AMReX_FillPatchUtil.H>
 #include <memory>
 #include <fstream>
 #include <sundials/sundials_version.h>
@@ -25,9 +23,6 @@
 #endif
 #ifdef PELE_USE_MAGMA
 #include <magma_v2.h>
-#endif
-#ifdef AMREX_USE_EB
-#include <AMReX_EBInterpolater.H>
 #endif
 
 #ifdef PELE_USE_SPRAY

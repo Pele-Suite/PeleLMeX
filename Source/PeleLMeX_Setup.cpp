@@ -5,7 +5,6 @@
 #include <AMReX_buildInfo.H>
 #include <PeleLMeX.H>
 #include <PeleLMeX_DeriveFunc.H>
-#include <PeleLMeX_BPatch.H>
 #include <PelePhysics.H>
 #ifdef PELE_USE_CMAKE
 #include <PeleGitHashes.H>
