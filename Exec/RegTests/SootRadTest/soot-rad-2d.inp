@@ -74,6 +74,11 @@ cvode.solve_type = GMRES
 
 mac_proj.verbose = 0
 nodal_proj.verbose = 0
+# At the default rtol (1e-11) the nodal projection in the first SDC iteration
+# stalls at a relative residual of ~4.5e-11 (2D, 2 ranks) whenever soot or
+# radiation is on; it converges with both off.
+nodal_proj.atol        = 6.0e-14     # tolerance for projections
+nodal_proj.rtol        = 6.0e-11
 
 #--------------------REFINEMENT CONTROL------------------------
 amr.refinement_indicators = gradT
