@@ -638,6 +638,7 @@ jobs:
             -**/Submodules/sundials/**
             -**/Submodules/amrex/**
             -**/Submodules/AMReX-Hydro/**
+            -**/Submodules/PelePhysics/**
           input: sarif-results/cpp.sarif
           output: sarif-results/cpp.sarif
       - name: Upload CodeQL sarif
