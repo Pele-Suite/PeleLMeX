@@ -79,7 +79,7 @@ struct PeleLMCCFillExtDirState
     int do_inletFromPlane,
     int inlet_plane_dir,
     int recycling_full,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -220,7 +220,7 @@ struct PeleLMCCFillExtDirAux
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -300,7 +300,7 @@ struct PeleLMCCFillExtDirSpec
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -413,7 +413,7 @@ struct PeleLMCCFillExtDirDens
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -503,7 +503,7 @@ struct PeleLMCCFillExtDirRhoH
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -593,7 +593,7 @@ struct PeleLMCCFillExtDirTemp
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -683,7 +683,7 @@ struct PeleLMCCFillExtDirnE
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
@@ -775,7 +775,7 @@ struct PeleLMCCFillExtDirPhiV
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    MeshMapEvaluator a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
