@@ -1,60 +1,143 @@
 name: unitTest
 
+# On push and PR: the PR's submodules. Nightly (the scheduled run, or a
+# manual one with `nightly` set): the same test with AMReX-Hydro, PelePhysics
+# and PelePhysics' AMReX moved to their development branches.
 on:
   workflow_dispatch:
+    inputs:
+      nightly:
+        description: Move the submodules to their development branches, as the nightly run
+        type: boolean
+        default: false
   push:
     branches: [ main, development ]
   pull_request:
     branches: [ main, development ]
+  schedule:
+    - cron: '0 2 * * *'
 
 concurrency:
-  group: ${{ github.ref }}-${{ github.head_ref }}-unitTest
-  cancel-in-progress: true
+  group: ${{github.workflow}}-${{github.ref}}-${{github.event_name}}
+  # Only PR runs cancel an older run: a push to development saves the ccache,
+  # which a cancelled run would not.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# bash -eo pipefail: a failed command in a pipeline fails the step.
+defaults:
+  run:
+    shell: bash
 
 jobs:
+  # Whether this run changes anything but docs: PelePhysics' Detect-Changes,
+  # with its shared list of docs files, as in PelePhysics' own CI. The ref
+  # is the PelePhysics submodule's commit.
+  # Docs-only changes skip the jobs; UnitTest-Status gates them.
+  Detect-Changes:
+    # A called workflow can only narrow the caller's token permissions, so
+    # grant here what its filter job needs.
+    permissions:
+      contents: read
+      pull-requests: read
+    # The submodule's commit: bump the two together.
+    uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@8970075460b81931c72cc138264d618131f12afe
+
   # Build the RegTests/UnitTest
   UT_FS:
+    needs: Detect-Changes
+    if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     name: UnitTest_FS
     runs-on: ubuntu-24.04
+    env:
+      # Compare with development's result, except on a push to development,
+      # where the reference is the same commit. The nightly run moves the
+      # submodules to development, so it still compares.
+      DO_REF_COMPARE: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}
+      NIGHTLY: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly) }}
+      # Both builds go through ccache, so the second one reuses the first
+      # one's objects. GNUmake passes absolute include paths; setup-ccache's
+      # CCACHE_BASEDIR rewrites them relative to the compile's directory,
+      # which is Exec/UnitTests/DodecaneLu in both trees, so the two command
+      # lines match. NOHASHDIR keeps the directory itself (and -g's record of
+      # it) out of the hash.
+      CCACHE_NOHASHDIR: 1
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
       with:
           submodules: recursive
     - name: System Dependencies
-      run: |
-          .github/workflows/dependencies/dependencies_gcc10.sh
-          sudo apt-get install -y python3-setuptools
-          python3 -m pip install --user numpy
-          python3 -m pip install --user argparse
-          python3 -m pip install --user matplotlib
+      run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
+    # PelePhysics' action, as in PeleLMeX-CI: restores development's cache,
+    # which only a push to development saves. A PR's run then hits for the
+    # files it has not changed, in both builds; the nightly run moves the
+    # submodules, so its cache would not fit the other runs.
+    - name: Set Up Ccache
+      uses: ./Submodules/PelePhysics/.github/actions/setup-ccache
+      with:
+          key: ccache-${{github.workflow}}-${{github.job}}
+          save: ${{github.event_name == 'push' && github.ref == 'refs/heads/development'}}
     - name: LMeX Reference
+      if: env.DO_REF_COMPARE == 'true'
       run: |
-              mkdir buildRef
-              git clone --recursive --single-branch --shallow-submodules -b development https://github.com/Pele-Suite/PeleLMeX.git buildRef/PeleLMeX
+          git clone --depth 1 --recursive --single-branch --shallow-submodules -b development https://github.com/Pele-Suite/PeleLMeX.git buildRef/PeleLMeX
     - name: Build Reference PeleLMeX
+      if: env.DO_REF_COMPARE == 'true'
       working-directory: ${{github.workspace}}/buildRef/PeleLMeX/Exec/UnitTests/DodecaneLu
       run: |
-          make -j2 TPL COMP=gnu DEBUG=FALSE
-          make -j2 COMP=gnu DEBUG=FALSE
+          make -j $(nproc) TPL COMP=gnu DEBUG=FALSE
+          make -j $(nproc) COMP=gnu DEBUG=FALSE USE_CCACHE=TRUE
+          ccache -s
     - name: Run Reference Case
+      if: env.DO_REF_COMPARE == 'true'
       working-directory: ${{github.workspace}}/buildRef/PeleLMeX/Exec/UnitTests/DodecaneLu
       run: |
           ./PeleLMeX3d.gnu.MPI.ex inputs.3d
-    - name: Reset Environment Variables
+    - name: Update PeleLMeX Submodules
+      if: env.NIGHTLY == 'true'
       run: |
-              echo "AMREX_HOME=${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex" >> $GITHUB_ENV
+          git -C Submodules/AMReX-Hydro checkout development
+          git -C Submodules/PelePhysics checkout development
+          git -C Submodules/PelePhysics/Submodules/amrex checkout development
+          # SUNDIALS at the commit PelePhysics development pins, not the
+          # latest: PelePhysics moves it deliberately.
+          git -C Submodules/PelePhysics submodule update --init --depth=1 Submodules/sundials
     - name: Build AMReX Tools
-      working-directory: ${{env.AMREX_HOME}}/Tools/Plotfile
+      # fcompare is only used to compare with the reference.
+      if: env.DO_REF_COMPARE == 'true'
+      working-directory: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/Tools/Plotfile
       run: |
-          make -j2 VERBOSE=FALSE
+          make -j $(nproc) VERBOSE=FALSE programs=fcompare
     - name: Build PeleLMeX
       working-directory: ${{github.workspace}}/Exec/UnitTests/DodecaneLu
       run: |
-          make -j2 TPL COMP=gnu DEBUG=FALSE
-          make -j2 COMP=gnu DEBUG=FALSE
+          ccache -z
+          make -j $(nproc) TPL COMP=gnu DEBUG=FALSE
+          make -j $(nproc) COMP=gnu DEBUG=FALSE USE_CCACHE=TRUE
+          ccache -s
     - name: Run Case
       working-directory: ${{github.workspace}}/Exec/UnitTests/DodecaneLu
+      run: ./PeleLMeX3d.gnu.MPI.ex inputs.3d
+    - name: Compare with the Reference
+      if: env.DO_REF_COMPARE == 'true'
+      working-directory: ${{github.workspace}}/Exec/UnitTests/DodecaneLu
       run: |
-          cp ${{env.AMREX_HOME}}/Tools/Plotfile/fcompare.gnu.ex .
-          ./PeleLMeX3d.gnu.MPI.ex inputs.3d
+          cp ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/Tools/Plotfile/fcompare.gnu.ex .
           ./fcompare.gnu.ex --abort_if_not_all_found pltEvaluate ${{github.workspace}}/buildRef/PeleLMeX/Exec/UnitTests/DodecaneLu/pltEvaluate
+    # Only a push to development saves. The condition is save-ccache's own,
+    # checked here too so that a skipped step does not load the action: a
+    # nightly run moves the submodule to PelePhysics development.
+    - name: Save Ccache
+      if: env.SAVE_CCACHE == 'true'
+      uses: ./Submodules/PelePhysics/.github/actions/save-ccache
+
+  # The check for branch protection to require: a job skipped by its own
+  # `if:` (docs-only changes) passes here, and a failed Detect-Changes,
+  # which would otherwise skip every job, fails it. As ci.yml's CI-Status.
+  UnitTest-Status:
+    needs: [Detect-Changes, UT_FS]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the job results
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
