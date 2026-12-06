@@ -12,8 +12,6 @@
 #include <PelePhysics.H>
 #include <Utilities.H>
 
-using namespace amrex::literals;
-
 namespace m2c = pele::physics::utilities::mks2cgs;
 namespace c2m = pele::physics::utilities::cgs2mks;
 
@@ -104,9 +102,9 @@ struct MyProblemSpecificFunctions : public DefaultProblemSpecificFunctions
     const amrex::Real* dx = geomdata.CellSize();
 
     amrex::Real x[3] = {
-      prob_lo[0] + static_cast<amrex::Real>(i + 0.5_rt) * dx[0] * 100.0_rt,
-      prob_lo[1] + static_cast<amrex::Real>(j + 0.5_rt) * dx[1] * 100.0_rt,
-      prob_lo[2] + static_cast<amrex::Real>(k + 0.5_rt) * dx[2] * 100.0_rt};
+      prob_lo[0] + (i + amrex::Real(0.5)) * dx[0] * amrex::Real(100.0),
+      prob_lo[1] + (j + amrex::Real(0.5)) * dx[1] * amrex::Real(100.0),
+      prob_lo[2] + (k + amrex::Real(0.5)) * dx[2] * amrex::Real(100.0)};
 
     if (prob_parm.doing_turbulent_forcing) {
       AMREX_ALWAYS_ASSERT(is_incompressible != 0);

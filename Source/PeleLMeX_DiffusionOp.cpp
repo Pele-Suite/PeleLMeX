@@ -106,7 +106,9 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
   readParameters();
 
   // The matrix-based solvers handle single-component systems only: solve
-  // the components of a multi-component operator (species) one at a time
+  // the components of a multi-component operator (species) one at a time.
+  // Not in the initializer list: useMatrixSolver needs readParameters first
+  // NOLINTNEXTLINE(cppcoreguidelines-prefer-member-initializer)
   m_ncomp_solve = useMatrixSolver() ? 1 : m_ncomp;
 
   // Solve LPInfo

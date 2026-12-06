@@ -1427,7 +1427,8 @@ PeleLM::computeRecyclingSrcIndex(int lev) const
   return srcIndex;
 }
 
-static amrex::DistributionMapping
+namespace {
+amrex::DistributionMapping
 extendDM(
   const amrex::DistributionMapping& olddm,    // length N
   const amrex::Vector<amrex::Long>& new_wgts, // length M (use 1s if unweighted)
@@ -1471,6 +1472,7 @@ extendDM(
   // 4) wrap into a DistributionMapping
   return amrex::DistributionMapping(std::move(new_pmap));
 }
+} // namespace
 
 void
 PeleLM::interpRecyclingSlabFromCoarse(
@@ -1817,7 +1819,9 @@ PeleLM::updateRecyclingPlaneSnapshot()
   amrex::Real alpha;
   if (m_inlet_plane_avg_window > 0.0) {
     alpha = amrex::min<amrex::Real>(1.0, m_dt / m_inlet_plane_avg_window);
-    if (alpha == 1.0_rt && !m_warned_clipped_recycle_avg_window_this_step) {
+    if (
+      alpha == amrex::Real(1.0) &&
+      !m_warned_clipped_recycle_avg_window_this_step) {
       m_warned_clipped_recycle_avg_window_this_step = true;
       amrex::Print()
         << "WARNING: inlet_plane_avg_window <= dt, so recycle averaging "

@@ -1694,7 +1694,7 @@ PeleLM::coarsenLevelFromPlt(
   // Fill species
   int nSpecPlt = 0;
   for (const auto& var : plt_vars) {
-    if (var.substr(0, 2) == "Y(") {
+    if (var.starts_with("Y(")) {
       nSpecPlt++;
     }
   }

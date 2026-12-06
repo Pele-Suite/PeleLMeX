@@ -3,8 +3,6 @@
 #include <AMReX_REAL.H>
 #include <limits>
 
-using namespace amrex::literals;
-
 void
 PeleLM::initTemporals(const PeleLM::TimeStamp a_time)
 {
@@ -742,7 +740,7 @@ void
 PeleLM::writeTemporals()
 {
   if (m_verbose > 1) {
-    amrex::Print() << " Writing temporals." << std::endl;
+    amrex::Print() << " Writing temporals.\n";
   }
 
   //----------------------------------------------------------------

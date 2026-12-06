@@ -8,8 +8,6 @@
 #include <AMReX_Geometry.H>
 #include <AMReX_REAL.H>
 
-using namespace amrex::literals;
-
 // Compute the boundary-face coordinate array x[] that gets passed to
 // the user's bcnormal.  The boundary-direction component (d == idir)
 // is taken at the actual physical face; the tangential components

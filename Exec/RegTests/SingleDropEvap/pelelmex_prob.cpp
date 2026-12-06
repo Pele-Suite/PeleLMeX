@@ -86,7 +86,7 @@ PeleLM::readProbParm()
                       << "vel_gas = " << prob_parm->vel_gas << "\n"
                       << "mu_r = " << mu << "\n"
                       << "rho_r = " << rho << "\n"
-                      << "drop_dia = " << drop_dia << std::endl;
+                      << "drop_dia = " << drop_dia << '\n';
     ofs.close();
   }
 
