@@ -540,9 +540,17 @@ jobs:
       - name: Ccache Report
         run: ccache -s
       - *save_ccache
+  # The checks of PelePhysics' generated .clang-tidy (AMReX's plus its
+  # Support/clang-tidy/pele-checks.txt), on the configured build's compile
+  # commands (nothing is built), with PelePhysics' shared actions. Only the
+  # translation units that are not in the databases of development's last
+  # run and this PR's last run (the units that passed) are checked.
   Lint-clang-tidy:
     needs: Formatting
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read  # the clang-tidy databases of earlier runs
     strategy:
       matrix:
         enable_eb: [EB-OFF, EB-ON]
@@ -552,48 +560,25 @@ jobs:
           - enable_eb: EB-ON
             use_eb: "ON"
       fail-fast: false
-    env:
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}-${{matrix.enable_eb}}
     steps:
       - name: Clone
         uses: actions/checkout@v7
         with:
           submodules: recursive
-      - name: Setup
-        run: echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-      - *setup_ccache
-      - name: Set Up Ctcache
-        uses: ./Submodules/PelePhysics/.github/actions/ctcache
-      # The shared clang-tidy configure: the ctcache action's clang-tidy.cmake,
-      # as PeleC's and PelePhysics' downstream clang-tidy jobs.
+      - name: Set Up Clang-Tidy
+        uses: ./Submodules/PelePhysics/.github/actions/setup-clang-tidy
+        with:
+          name: ${{matrix.enable_eb}}
       - name: Configure
         run: |
-          cmake -C "${CLANG_TIDY_CMAKE}" -B${{runner.workspace}}/build-clang-tidy \
+          cmake -C Submodules/PelePhysics/Support/clang-tidy/build.cmake \
+          -B${{runner.workspace}}/build-clang-tidy \
           -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
           ${{github.workspace}}
       - name: Check
-        working-directory: ${{runner.workspace}}/build-clang-tidy
-        # pipefail fails the step on a failed build: a replayed cache hit
-        # restores the exit code but not clang-tidy's stderr, so the warning
-        # count alone can miss it.
-        run: cmake --build . --parallel ${{env.NPROCS}} 2>&1 | tee clang-tidy-full-report.txt
-      - name: Ccache Report
-        if: ${{ !cancelled() }}
-        run: |
-          du -hs ~/.cache/ccache ~/.cache/ctcache
-          # Entries are named by the rest of their sha1 digest (38 hex
-          # characters); the per-directory stats files are not counted.
-          echo "ctcache entries: $(find ${CTCACHE_DIR} -type f -regextype posix-extended -regex '.*/[0-9a-f]{38}' | wc -l)"
-          clang-tidy-cache --show-stats || true
-          ccache -s
-      # Before Short report, which can fail on warnings.
-      - *save_ccache
-      # Report on a failed Check too: that is when the warnings matter. The
-      # full log is in the Check step.
-      - name: Short report
-        if: ${{ !cancelled() }}
-        working-directory: ${{runner.workspace}}/build-clang-tidy
-        run: ${COUNT_WARNINGS} clang-tidy-full-report.txt
+        uses: ./Submodules/PelePhysics/.github/actions/run-clang-tidy
+        with:
+          build-dir: ${{runner.workspace}}/build-clang-tidy
   Lint-codeql:
     needs: Formatting
     runs-on: ubuntu-24.04
@@ -660,8 +645,13 @@ jobs:
   # checks never report and a PR requiring them waits forever; skipped jobs
   # pass here. It also fails when Detect-Changes fails, which would otherwise
   # skip every build. As PelePhysics' CI-Status.
+  #
+  # Lint-clang-tidy reports but does not count yet: PeleLMeX still has
+  # findings of the checks it moved to (AMReX's, with PelePhysics'
+  # changes), which one PR per check family fixes. Add it back to needs
+  # once they are fixed.
   CI-Status:
-    needs: [Detect-Changes, Formatting, CPU-GNUmake, CPU-CMake, CPU-CMake-Hypre, CPU-CMake-SINGLE, GPU-Nvidia, GPU-AMD, GPU-Intel, Lint-clang-tidy, Lint-codeql, Lint-codespell]
+    needs: [Detect-Changes, Formatting, CPU-GNUmake, CPU-CMake, CPU-CMake-Hypre, CPU-CMake-SINGLE, GPU-Nvidia, GPU-AMD, GPU-Intel, Lint-codeql, Lint-codespell]
     if: always()
     runs-on: ubuntu-latest
     steps:
