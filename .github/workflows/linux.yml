@@ -49,7 +49,7 @@ jobs:
       contents: read
       pull-requests: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@8970075460b81931c72cc138264d618131f12afe
+    uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@eac11e5388187a04ac535ad3982221069b48176a
 
   # Build and Run the EB_PipeFlow RegTest with GNU and MPI
   EBPF3D:
