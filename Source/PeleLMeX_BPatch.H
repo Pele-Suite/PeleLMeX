@@ -184,20 +184,22 @@ public:
         patch_rect_ann_outer_lo_touse[m_boundary_dir] = 0.0;
         patch_rect_ann_outer_hi_touse[m_boundary_dir] = 0.0;
 
-        if (((xp >= patch_rect_ann_outer_lo_touse[0] &&
-              xp <= patch_rect_ann_outer_hi_touse[0]) &&
-             (yp >= patch_rect_ann_outer_lo_touse[1] &&
-              yp <= patch_rect_ann_outer_hi_touse[1]) &&
-             (zp >= patch_rect_ann_outer_lo_touse[2] &&
-              zp <= patch_rect_ann_outer_hi_touse[2]))) {
+        if (
+          ((xp >= patch_rect_ann_outer_lo_touse[0] &&
+            xp <= patch_rect_ann_outer_hi_touse[0]) &&
+           (yp >= patch_rect_ann_outer_lo_touse[1] &&
+            yp <= patch_rect_ann_outer_hi_touse[1]) &&
+           (zp >= patch_rect_ann_outer_lo_touse[2] &&
+            zp <= patch_rect_ann_outer_hi_touse[2]))) {
           inside_outer = true;
         }
-        if (((xp >= patch_rect_ann_inner_lo_touse[0] &&
-              xp <= patch_rect_ann_inner_hi_touse[0]) &&
-             (yp >= patch_rect_ann_inner_lo_touse[1] &&
-              yp <= patch_rect_ann_inner_hi_touse[1]) &&
-             (zp >= patch_rect_ann_inner_lo_touse[2] &&
-              zp <= patch_rect_ann_inner_hi_touse[2]))) {
+        if (
+          ((xp >= patch_rect_ann_inner_lo_touse[0] &&
+            xp <= patch_rect_ann_inner_hi_touse[0]) &&
+           (yp >= patch_rect_ann_inner_lo_touse[1] &&
+            yp <= patch_rect_ann_inner_hi_touse[1]) &&
+           (zp >= patch_rect_ann_inner_lo_touse[2] &&
+            zp <= patch_rect_ann_inner_hi_touse[2]))) {
           inside_inner = true;
         }
         if (inside_outer && !inside_inner) {
