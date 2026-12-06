@@ -592,7 +592,7 @@ jobs:
       - name: Configure
         run: |
           echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-          cmake -B${{runner.workspace}}/build-codeql \
+          cmake -G "Unix Makefiles" -B${{runner.workspace}}/build-codeql \
           -DCMAKE_BUILD_TYPE:STRING=Debug \
           -DCMAKE_CXX_COMPILER:STRING=clang++ \
           -DCMAKE_C_COMPILER:STRING=clang \
@@ -600,18 +600,30 @@ jobs:
           -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
           -DPELE_ENABLE_CLANG_TIDY:BOOL=OFF \
           ${{github.workspace}}
-      # Builds AMReX, SUNDIALS and AMReX-Hydro before CodeQL starts, so that
-      # it neither extracts nor analyses them: their results are filtered out
-      # below anyway. Their library targets, as the build has them (SUNDIALS
-      # builds both shared and static), and AMReX's plotfile tools (fcompare,
-      # fboxinfo, ...). No ccache in this job: CodeQL sees only the
-      # compiles that run, and a launcher would also serve the build below.
-      - name: Prebuild AMReX, SUNDIALS and AMReX-Hydro
+      # Builds the submodules' targets before CodeQL starts, so that it does
+      # not extract their compiled sources: AMReX with its plotfile tools,
+      # SUNDIALS, AMReX-Hydro, PelePhysics' Radiation tests and the
+      # PelePhysicsLib-* libraries. Their results are filtered out below
+      # anyway; their headers are still analysed through PeleLMeX's sources.
+      # A submodule's directory builds all its targets in parallel, where the
+      # top-level Makefile builds a list of targets one at a time. No ccache
+      # in this job: CodeQL sees only the compiles that run, and a launcher
+      # would also serve the build below.
+      - name: Prebuild the submodules
+        working-directory: ${{runner.workspace}}/build-codeql
         run: |
-          targets=$(cmake --build ${{runner.workspace}}/build-codeql --target help |
-            sed -n 's/^\.\.\. \([^ ]*\).*/\1/p' |
-            grep -E '^(amrex_[23]d|amrex_hydro|sundials_[a-z]+_(shared|static)|f[a-z]+)$')
-          cmake --build ${{runner.workspace}}/build-codeql --parallel ${{env.NPROCS}} --target ${targets}
+          for dir in Submodules/PelePhysics/Submodules/amrex \
+                     Submodules/PelePhysics/Submodules/sundials \
+                     Submodules/AMReX-Hydro \
+                     Submodules/PelePhysics/Testing/Exec/Radiation; do
+            make -C "${dir}" -j ${{env.NPROCS}}
+          done
+          libs=$(make help | sed -n 's/^\.\.\. \(PelePhysicsLib-[^ ]*\).*/\1/p')
+          if [ -z "${libs}" ]; then
+            echo "::error::No PelePhysicsLib-* targets to prebuild"
+            exit 1
+          fi
+          make -j ${{env.NPROCS}} ${libs}
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
