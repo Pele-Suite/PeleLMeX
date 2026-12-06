@@ -540,17 +540,15 @@ jobs:
       - name: Ccache Report
         run: ccache -s
       - *save_ccache
-  # The checks of PelePhysics' generated .clang-tidy (AMReX's plus its
-  # Support/clang-tidy/pele-checks.txt), on the configured build's compile
-  # commands (nothing is built), with PelePhysics' shared actions. Only the
-  # translation units that are not in the databases of development's last
-  # run and this PR's last run (the units that passed) are checked.
+  # clang-tidy with PelePhysics' shared checks and actions (see
+  # setup-clang-tidy's description).
   Lint-clang-tidy:
     needs: Formatting
     runs-on: ubuntu-24.04
-    # Report-only until PeleLMeX's findings of these checks are fixed (see
-    # CI-Status): the job still fails on a finding, but the run does not, so
-    # development's run (and the README badge) stays green.
+    # Report-only while PeleLMeX still has findings of these checks, which
+    # one PR per check family fixes: the job fails on a finding, but the run
+    # does not, so development's run (and the README badge) stays green.
+    # Once they are fixed, remove this and add the job back to CI-Status.
     continue-on-error: true
     permissions:
       contents: read
@@ -649,11 +647,8 @@ jobs:
   # checks never report and a PR requiring them waits forever; skipped jobs
   # pass here. It also fails when Detect-Changes fails, which would otherwise
   # skip every build. As PelePhysics' CI-Status.
-  #
-  # Lint-clang-tidy reports but does not count yet: PeleLMeX still has
-  # findings of the checks it moved to (AMReX's, with PelePhysics'
-  # changes), which one PR per check family fixes. Add it back to needs
-  # once they are fixed.
+  # Lint-clang-tidy is left out while it is report-only (see its
+  # continue-on-error).
   CI-Status:
     needs: [Detect-Changes, Formatting, CPU-GNUmake, CPU-CMake, CPU-CMake-Hypre, CPU-CMake-SINGLE, GPU-Nvidia, GPU-AMD, GPU-Intel, Lint-codeql, Lint-codespell]
     if: always()
