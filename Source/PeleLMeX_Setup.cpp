@@ -147,8 +147,7 @@ PeleLM::Setup()
             << "    Using mixture-averaged transport with Soret effects \n";
           if (m_soret_boundary_override != 0) {
             amrex::Print() << "    Imposing inhomogeneous Neumann conditions "
-                              "for species on isothermal walls. WARNING: "
-                              "use_wbar disabled. \n";
+                              "for species on isothermal walls \n";
           }
         }
       } else {
@@ -353,7 +352,7 @@ PeleLM::readParameters()
   pp.query("debug_check_compatibility", m_debug_check_compatibility);
   pp.query("debug_compatibility_tol", m_debug_compatibility_tol);
   pp.query("debug_divu_mismatch", m_debug_divu_mismatch);
-  if ((verbose != 0) && (m_closed_chamber != 0)) {
+  if ((m_verbose != 0) && (m_closed_chamber != 0)) {
     amrex::Print()
       << " Simulation performed with the closed chamber algorithm \n";
   }
@@ -487,10 +486,10 @@ PeleLM::readParameters()
       m_phiV_bcpol.setLo(idim, 0);
     } else if (lo_bc_char[idim] == "Anode") { // Pos. elec = 1
       m_phiV_bcpol.setLo(idim, 1);
-      AMREX_ASSERT(m_phiV_bc.lo(idim) == 1);
+      AMREX_ALWAYS_ASSERT(m_phiV_bc.lo(idim) == 1);
     } else if (lo_bc_char[idim] == "Cathode") { // Neg. elec = 2
       m_phiV_bcpol.setLo(idim, 2);
-      AMREX_ASSERT(m_phiV_bc.lo(idim) == 1);
+      AMREX_ALWAYS_ASSERT(m_phiV_bc.lo(idim) == 1);
     } else {
       amrex::Abort(
         "Wrong PhiV polarity. Should be : Neutral, Anode or Cathode");
@@ -499,10 +498,10 @@ PeleLM::readParameters()
       m_phiV_bcpol.setHi(idim, 0);
     } else if (hi_bc_char[idim] == "Anode") { // Pos. elec = 1
       m_phiV_bcpol.setHi(idim, 1);
-      AMREX_ASSERT(m_phiV_bc.hi(idim) == 1);
+      AMREX_ALWAYS_ASSERT(m_phiV_bc.hi(idim) == 1);
     } else if (hi_bc_char[idim] == "Cathode") { // Neg. elec = 2
       m_phiV_bcpol.setHi(idim, 2);
-      AMREX_ASSERT(m_phiV_bc.hi(idim) == 1);
+      AMREX_ALWAYS_ASSERT(m_phiV_bc.hi(idim) == 1);
     } else {
       amrex::Abort(
         "Wrong PhiV polarity. Should be : Neutral, Anode or Cathode");
@@ -520,12 +519,11 @@ PeleLM::readParameters()
   pp.query("incompressible", m_incompressible);
   if (m_incompressible != 0) {
     m_has_divu = 0;
-    m_do_react = 0;
     pp.query("rho", m_rho);
     pp.query("mu", m_mu);
-    AMREX_ASSERT_WITH_MESSAGE(
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
       m_rho > 0.0, "peleLM.rho is needed when running incompressible");
-    AMREX_ASSERT_WITH_MESSAGE(
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
       m_mu > 0.0, "peleLM.mu is needed when running incompressible");
   }
   amrex::Vector<amrex::Real> grav(AMREX_SPACEDIM, 0);
@@ -655,23 +653,6 @@ PeleLM::readParameters()
   amrex::ParmParse pptrans("transport");
   pptrans.query("use_soret", m_use_soret);
   pp.query("use_wbar", m_use_wbar);
-  if (m_use_soret != 0) {
-    bool isothermal = false;
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-      isothermal |=
-        (m_phys_bc.lo(idim) == BoundaryCondition::BCSlipWallIsotherm ||
-         m_phys_bc.lo(idim) == BoundaryCondition::BCNoSlipWallIsotherm ||
-         m_phys_bc.hi(idim) == BoundaryCondition::BCSlipWallIsotherm ||
-         m_phys_bc.hi(idim) == BoundaryCondition::BCNoSlipWallIsotherm);
-    }
-    if (isothermal) {
-      m_soret_boundary_override = 1;
-      m_use_wbar = 0;
-#if PELE_USE_PLASMA
-      amrex::Abort("Isothermal walls with Soret incompatible with plasma");
-#endif
-    }
-  }
   pp.query("unity_Le", m_unity_Le);
   pp.query("fixed_Le", m_fixed_Le);
   pp.query("fixed_Pr", m_fixed_Pr);
@@ -709,6 +690,22 @@ PeleLM::readParameters()
     amrex::Print() << "WARNING: use_wbar and use_soret set to false because "
                       "fixed_Pr or fixed_Le is true \n";
   }
+  // Soret with isothermal domain walls: species get inhomogeneous Neumann
+  // conditions there (isothermalSpeciesBoundary)
+  if (m_use_soret != 0) {
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+      if (
+        isIsothermalWall(m_phys_bc.lo(idim)) ||
+        isIsothermalWall(m_phys_bc.hi(idim))) {
+        m_soret_boundary_override = 1;
+      }
+    }
+#ifdef PELE_USE_PLASMA
+    if (m_soret_boundary_override != 0) {
+      amrex::Abort("Isothermal walls with Soret incompatible with plasma");
+    }
+#endif
+  }
 
   // Manifold EOS: invPrandtl needs to be 0 because H not used
   if (pele::physics::PhysicsType::eos_type::identifier() == "Manifold") {
@@ -741,6 +738,12 @@ PeleLM::readParameters()
   // advance
   // -----------------------------------------
   pp.query("sdc_iterMax", m_nSDCmax);
+  pp.query("IR_extrapolation", m_IR_extrapolation);
+  pp.query("IR_extrap_boxrel", m_IR_extrap_boxrel);
+  pp.query("IR_extrap_globalrel", m_IR_extrap_globalrel);
+  if (m_IR_extrapolation < 0 || m_IR_extrapolation > 3) {
+    amrex::Abort("peleLM.IR_extrapolation must be 0, 1, 2 or 3");
+  }
   m_print_chi_convergence = m_verbose > 1;
   pp.query("print_chi_convergence", m_print_chi_convergence);
   parseUserKey(pp, "chi_correction_type", chicorr, m_chi_correction_type);
@@ -755,6 +758,9 @@ PeleLM::readParameters()
   // Reaction
   // -----------------------------------------
   pp.query("do_react", m_do_react);
+  if (m_incompressible != 0) {
+    m_do_react = 0; // no species, no reactor: ignore peleLM.do_react
+  }
   pp.query("use_typ_vals_chem", m_useTypValChem);
   pp.query("typical_values_reset_int", m_resetTypValInt);
   pp.query("typical_values_Ymin", m_typicalYvalMin);
@@ -869,6 +875,8 @@ PeleLM::readParameters()
   ppnproj.query("atol", m_nodal_mg_atol);
   ppnproj.query("rtol", m_nodal_mg_rtol);
   ppnproj.query("hypre_namespace", m_hypre_namespace_nodal);
+  // The nodal projector is kept across projections with the composite solve
+  ppnproj.query("use_mlhypre", m_nodal_use_mlhypre);
   m_nproj_verbose = amrex::max<int>(m_verbose - 2, 0);
   ppnproj.queryAdd("verbose", m_nproj_verbose);
 
@@ -979,13 +987,13 @@ PeleLM::readParameters()
   ppef.query("JFNK_maxNewton", m_ef_maxNewtonIter);
   ppef.query("JFNK_lambda", m_ef_lambda_jfnk);
   ppef.query("JFNK_diffType", m_ef_diffT_jfnk);
-  AMREX_ASSERT(m_ef_diffT_jfnk == 1 || m_ef_diffT_jfnk == 2);
+  AMREX_ALWAYS_ASSERT(m_ef_diffT_jfnk == 1 || m_ef_diffT_jfnk == 2);
   ppef.query("GMRES_rel_tol", m_ef_GMRES_reltol);
   ppef.query("GMRES_abs_tol", m_ef_GMRES_abstol);
   ppef.query("PC_approx", m_ef_PC_approx);
   ppef.query("PC_damping", m_ABecCecOmega);
   ppef.query("advection_scheme_order", m_nEAdvOrder);
-  AMREX_ASSERT(m_nEAdvOrder == 1 || m_nEAdvOrder == 2);
+  AMREX_ALWAYS_ASSERT(m_nEAdvOrder == 1 || m_nEAdvOrder == 2);
 
   ppef.query("tabulated_Ke", m_electronKappaTab);
   ppef.query("fixed_Ke", m_fixedKappaE);
@@ -1139,11 +1147,11 @@ PeleLM::checkSetupParams()
       "Update Submodules/PelePhysics, or drop geometry.mesh_mapping.");
 #endif
   }
-  if (turb_inflow.is_initialized() && (verbose != 0)) {
+  if (turb_inflow.is_initialized() && (m_verbose != 0)) {
     reportTurbInflowMaps();
   }
 
-  if (m_mesh_mapping && (m_use_inlet_from_plane != 0) && (verbose != 0)) {
+  if (m_mesh_mapping && (m_use_inlet_from_plane != 0) && (m_verbose != 0)) {
     const int dir = m_inlet_plane_dir;
     amrex::Print() << " Recycling source plane: physical position "
                    << m_inlet_plane_position << " -> Xi position "
@@ -1153,7 +1161,7 @@ PeleLM::checkSetupParams()
                    << ")\n";
   }
 
-  if (turb_inflow.is_initialized() && (verbose != 0)) {
+  if (turb_inflow.is_initialized() && (m_verbose != 0)) {
     reportTurbInflowResolution();
   }
 }
@@ -1409,7 +1417,8 @@ PeleLM::readIOParameters()
 #ifdef AMREX_USE_HDF5
   pp.query("use_hdf5_plt", m_write_hdf5_pltfile);
 #endif
-  AMREX_ASSERT(m_regrid_interp_method == 0 || m_regrid_interp_method == 1);
+  AMREX_ALWAYS_ASSERT(
+    m_regrid_interp_method == 0 || m_regrid_interp_method == 1);
 }
 
 void
@@ -1579,14 +1588,14 @@ PeleLM::variablesSetup()
 
   if (max_level > 0 && !m_initial_grid_file.empty()) {
     readGridFile(m_initial_grid_file, m_initial_ba);
-    if (verbose > 0) {
+    if (m_verbose > 0) {
       amrex::Print() << "Read initial_ba. Size is " << m_initial_ba.size()
                      << "\n";
     }
   }
   if (max_level > 0 && !m_regrid_file.empty() && m_regrid_int > 0) {
     readGridFile(m_regrid_file, m_regrid_ba);
-    if (verbose > 0) {
+    if (m_verbose > 0) {
       amrex::Print() << "Read regrid_ba. Size is " << m_regrid_ba.size()
                      << "\n";
     }
@@ -1597,9 +1606,8 @@ void
 PeleLM::readGridFile(
   const std::string& grid_file, amrex::Vector<amrex::BoxArray>& input_ba)
 {
-#define STRIP                \
-  while (is.get() != '\n') { \
-  }
+  // Skip to the next line (also safe at EOF, where get() never sees '\n')
+#define STRIP is.ignore(std::numeric_limits<std::streamsize>::max(), '\n')
   std::ifstream is(grid_file.c_str(), std::ios::in);
   if (!is.good()) {
     amrex::FileOpenFailed(grid_file);
@@ -1912,10 +1920,11 @@ PeleLM::evaluateSetup()
       the_same_box);
   }
 
-  // advection terms
+  // advection terms: velocity, density, species and RhoH. Evaluate does not
+  // compute the temperature, RhoRT or later components (nE and PhiV, soot
+  // moments, ODE quantities).
   {
-    amrex::Vector<std::string> var_names(
-      NVAR - 2); // Skip temperature and RhoRT, unused
+    amrex::Vector<std::string> var_names(TEMP);
     AMREX_D_TERM(
       var_names[VELX] = "A(VELX)";, var_names[VELY] = "A(VELY)";
       , var_names[VELZ] = "A(VELZ)");
@@ -1924,8 +1933,10 @@ PeleLM::evaluateSetup()
       var_names[FIRSTSPEC + n] = "A(" + spec_names[n] + ")";
     }
     var_names[RHOH] = "A(RhoH)";
+    static_assert(
+      RHOH == TEMP - 1, "advTerm layout assumes RhoH precedes TEMP");
     evaluate_lst.add(
-      "advTerm", amrex::IndexType::TheCellType(), NVAR - 2, var_names,
+      "advTerm", amrex::IndexType::TheCellType(), TEMP, var_names,
       the_same_box);
   }
 
@@ -1963,7 +1974,7 @@ PeleLM::evaluateSetup()
     for (int n = 0; n < NUM_SPECIES; ++n) {
       var_names[n] = "rhoD(" + spec_names[n] + ")";
     }
-    var_names[NUM_SPECIES] = "Lamdba";
+    var_names[NUM_SPECIES] = "Lambda";
     var_names[NUM_SPECIES + 1] = "Mu";
     evaluate_lst.add(
       "transportCC", amrex::IndexType::TheCellType(), NUM_SPECIES + 2,
