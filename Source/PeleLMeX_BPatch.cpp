@@ -1,6 +1,7 @@
 #include "PeleLMeX_BPatch.H"
 #include "PelePhysics.H"
 #include <unordered_set>
+#include <utility>
 
 std::string
 Trim_First_Last_Whitespace(const std::string& species_name)
@@ -15,7 +16,7 @@ Trim_First_Last_Whitespace(const std::string& species_name)
 }
 
 BPatch::BPatch(
-  const std::string& patch_name,
+  std::string patch_name,
   const amrex::Geometry& geom,
   pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type>* eosparms_h,
   const pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type>* /*
@@ -251,9 +252,12 @@ BPatch::BPatch(
       for (const auto& token : tokens) {
         if (!check_duplicate.insert(token)
                .second) { // insert returns {iterator, success}
-          std::string msg = "\nError! Duplicate species " + s +
-                            " in group definition " + groupname_tmp +
-                            "  in the patch " + m_patchname;
+          std::string msg = "\nError! Duplicate species ";
+          msg += token;
+          msg += " in group definition ";
+          msg += groupname_tmp;
+          msg += "  in the patch ";
+          msg += m_patchname;
           amrex::Abort(msg);
         }
       }

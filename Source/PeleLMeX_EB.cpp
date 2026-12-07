@@ -576,6 +576,7 @@ PeleLM::getEBState(
   const int nComp)
 {
   AMREX_ASSERT(a_EBstate.nComp() >= nComp);
+  AMREX_ASSERT(stateComp >= 0 && stateComp + nComp <= NVAR);
 
   // Get Geom / EB data
   ProbParm const* lprobparm = prob_parm_d;

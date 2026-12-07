@@ -988,7 +988,7 @@ PeleLM::ReadCheckPointFile()
   {
     std::istringstream lis(line);
     int i = 0;
-    while (lis >> word) {
+    while (i < AMREX_SPACEDIM && lis >> word) {
       prob_lo[i++] = std::stod(word);
     }
   }
@@ -998,7 +998,7 @@ PeleLM::ReadCheckPointFile()
   {
     std::istringstream lis(line);
     int i = 0;
-    while (lis >> word) {
+    while (i < AMREX_SPACEDIM && lis >> word) {
       prob_hi[i++] = std::stod(word);
     }
   }
@@ -1694,7 +1694,7 @@ PeleLM::coarsenLevelFromPlt(
   // Fill species
   int nSpecPlt = 0;
   for (const auto& var : plt_vars) {
-    if (var.substr(0, 2) == "Y(") {
+    if (var.starts_with("Y(")) {
       nSpecPlt++;
     }
   }

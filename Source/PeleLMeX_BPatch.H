@@ -1,20 +1,30 @@
 #ifndef BPATCH_H
 #define BPATCH_H
 
-#include <PeleLMeX.H>
+#include <PelePhysics.H>
+#include <AMReX_Arena.H>
+#include <AMReX_Geometry.H>
+#include <AMReX_GpuContainers.H>
 #include <AMReX_REAL.H>
-
-using namespace amrex::literals;
+#include <AMReX_Vector.H>
+#include <string>
 
 class BPatch
 {
 
 public:
   BPatch() = default;
-  ~BPatch() = default;
+  ~BPatch() { deallocate(); }
+
+  // Owns its pinned host arrays and the device copy of its data (m_bpdata_d):
+  // not copyable or movable
+  BPatch(const BPatch&) = delete;
+  BPatch& operator=(const BPatch&) = delete;
+  BPatch(BPatch&&) = delete;
+  BPatch& operator=(BPatch&&) = delete;
 
   BPatch(
-    const std::string& patch_name,
+    std::string patch_name,
     const amrex::Geometry& geom,
     pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type>*
       eosparms_h,
@@ -118,14 +128,14 @@ public:
       } else if (m_patchtype_num == 2) {
         amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> patch_rectangle_lo_touse =
           {AMREX_D_DECL(
-            m_patch_rectangle_lo[0] - dx[0] / 2.0_rt,
-            m_patch_rectangle_lo[1] - dx[1] / 2.0_rt,
-            m_patch_rectangle_lo[2] - dx[2] / 2.0_rt)};
+            m_patch_rectangle_lo[0] - dx[0] / amrex::Real(2.0),
+            m_patch_rectangle_lo[1] - dx[1] / amrex::Real(2.0),
+            m_patch_rectangle_lo[2] - dx[2] / amrex::Real(2.0))};
         amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> patch_rectangle_hi_touse =
           {AMREX_D_DECL(
-            m_patch_rectangle_hi[0] + dx[0] / 2.0_rt,
-            m_patch_rectangle_hi[1] + dx[1] / 2.0_rt,
-            m_patch_rectangle_hi[2] + dx[2] / 2.0_rt)};
+            m_patch_rectangle_hi[0] + dx[0] / amrex::Real(2.0),
+            m_patch_rectangle_hi[1] + dx[1] / amrex::Real(2.0),
+            m_patch_rectangle_hi[2] + dx[2] / amrex::Real(2.0))};
         patch_rectangle_hi_touse[m_boundary_dir] = 0.0;
         patch_rectangle_lo_touse[m_boundary_dir] = 0.0;
 
@@ -161,24 +171,24 @@ public:
         bool inside_inner = false;
         amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>
           patch_rect_ann_inner_lo_touse = {AMREX_D_DECL(
-            m_patch_rect_ann_inner_lo[0] + dx[0] / 2.0_rt,
-            m_patch_rect_ann_inner_lo[1] + dx[1] / 2.0_rt,
-            m_patch_rect_ann_inner_lo[2] + dx[2] / 2.0_rt)};
+            m_patch_rect_ann_inner_lo[0] + dx[0] / amrex::Real(2.0),
+            m_patch_rect_ann_inner_lo[1] + dx[1] / amrex::Real(2.0),
+            m_patch_rect_ann_inner_lo[2] + dx[2] / amrex::Real(2.0))};
         amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>
           patch_rect_ann_inner_hi_touse = {AMREX_D_DECL(
-            m_patch_rect_ann_inner_hi[0] - dx[0] / 2.0_rt,
-            m_patch_rect_ann_inner_hi[1] - dx[1] / 2.0_rt,
-            m_patch_rect_ann_inner_hi[2] - dx[2] / 2.0_rt)};
+            m_patch_rect_ann_inner_hi[0] - dx[0] / amrex::Real(2.0),
+            m_patch_rect_ann_inner_hi[1] - dx[1] / amrex::Real(2.0),
+            m_patch_rect_ann_inner_hi[2] - dx[2] / amrex::Real(2.0))};
         amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>
           patch_rect_ann_outer_lo_touse = {AMREX_D_DECL(
-            m_patch_rect_ann_outer_lo[0] - dx[0] / 2.0_rt,
-            m_patch_rect_ann_outer_lo[1] - dx[1] / 2.0_rt,
-            m_patch_rect_ann_outer_lo[2] - dx[2] / 2.0_rt)};
+            m_patch_rect_ann_outer_lo[0] - dx[0] / amrex::Real(2.0),
+            m_patch_rect_ann_outer_lo[1] - dx[1] / amrex::Real(2.0),
+            m_patch_rect_ann_outer_lo[2] - dx[2] / amrex::Real(2.0))};
         amrex::GpuArray<amrex::Real, AMREX_SPACEDIM>
           patch_rect_ann_outer_hi_touse = {AMREX_D_DECL(
-            m_patch_rect_ann_outer_hi[0] + dx[0] / 2.0_rt,
-            m_patch_rect_ann_outer_hi[1] + dx[1] / 2.0_rt,
-            m_patch_rect_ann_outer_hi[2] + dx[2] / 2.0_rt)};
+            m_patch_rect_ann_outer_hi[0] + dx[0] / amrex::Real(2.0),
+            m_patch_rect_ann_outer_hi[1] + dx[1] / amrex::Real(2.0),
+            m_patch_rect_ann_outer_hi[2] + dx[2] / amrex::Real(2.0))};
         patch_rect_ann_inner_lo_touse[m_boundary_dir] = 0.0;
         patch_rect_ann_inner_hi_touse[m_boundary_dir] = 0.0;
         patch_rect_ann_outer_lo_touse[m_boundary_dir] = 0.0;
@@ -227,9 +237,14 @@ public:
     if (m_host_allocated) {
       amrex::The_Pinned_Arena()->free(m_bpdata_h.speciesIndex);
       amrex::The_Pinned_Arena()->free(m_bpdata_h.speciesFlux);
+      m_bpdata_h.speciesIndex = nullptr;
+      m_bpdata_h.speciesFlux = nullptr;
+      m_host_allocated = false;
     }
     if (m_device_allocated) {
       amrex::The_Arena()->free(m_bpdata_d);
+      m_bpdata_d = nullptr;
+      m_device_allocated = false;
     }
   }
 

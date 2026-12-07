@@ -19,4 +19,4 @@ jobs:
       actions: write
       contents: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/cleanup-cache.yml@2d84ae51c58d0305bc485830000ceccfe1134768
+    uses: Pele-Suite/PelePhysics/.github/workflows/cleanup-cache.yml@72ca06e2c00e66a8d149f7f6fa7909c3f8651a76

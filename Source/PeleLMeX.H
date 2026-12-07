@@ -60,8 +60,6 @@ class SprayParticleContainer;
 class SootModel;
 #endif
 
-class BPatch;
-
 const std::string PrettyLine = " " + std::string(78, '=') + "\n";
 
 class PeleLM : public amrex::AmrCore
@@ -75,6 +73,11 @@ public:
 
   // destructor
   ~PeleLM() override;
+
+  PeleLM(const PeleLM&) = delete;
+  PeleLM& operator=(const PeleLM&) = delete;
+  PeleLM(PeleLM&&) = delete;
+  PeleLM& operator=(PeleLM&&) = delete;
 
   // Setup function
   void Setup();

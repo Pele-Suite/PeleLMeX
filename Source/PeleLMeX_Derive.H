@@ -41,13 +41,6 @@ class PeleLMDeriveRec
 
 public:
   using DeriveBoxMap = amrex::Box (*)(const amrex::Box&);
-  static amrex::Box TheSameBox(const amrex::Box& box) noexcept;
-  static amrex::Box GrowBoxByOne(const amrex::Box& box) noexcept;
-
-  /**
-   * \brief The destructor.
-   */
-  ~PeleLMDeriveRec();
 
   /**
    * \brief The name of the derived type.
@@ -200,8 +193,11 @@ public:
    */
   PeleLMDeriveList();
 
+  ~PeleLMDeriveList() = default;
   PeleLMDeriveList(const PeleLMDeriveList&) = delete;
   PeleLMDeriveList& operator=(const PeleLMDeriveList&) = delete;
+  PeleLMDeriveList(PeleLMDeriveList&&) = delete;
+  PeleLMDeriveList& operator=(PeleLMDeriveList&&) = delete;
 
   /**
    * \brief Determines whether quantity identified by \<name\> is in the
