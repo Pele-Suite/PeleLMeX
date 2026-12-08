@@ -42,7 +42,7 @@ jobs:
     uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@912071299bcd80c72d382e7eb55386345c53e6c5
 
   # clang-format over Source and Exec, codespell, and .clang-format and
-  # .clang-tidy the same as PelePhysics'.
+  # .clang-tidy the same as PelePhysics'. Every build waits for it.
   Checks:
     needs: Detect-Changes
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-checks.yml@912071299bcd80c72d382e7eb55386345c53e6c5
@@ -53,7 +53,7 @@ jobs:
   # The GNUmake build (GNUmakefile, Make.PeleLMeX), which the CMake builds
   # do not read: FlameSheet in 2D, debug, run for one step.
   GNUmake:
-    needs: Detect-Changes
+    needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-gnumake.yml@912071299bcd80c72d382e7eb55386345c53e6c5
     with:
@@ -77,7 +77,7 @@ jobs:
   # - single precision: built, warnings counted, not run (the tests' checks
   #   are set for double).
   Tests:
-    needs: Detect-Changes
+    needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@912071299bcd80c72d382e7eb55386345c53e6c5
     with:
@@ -135,7 +135,7 @@ jobs:
   # tests run. Report-only (not in CI-Status) until their first findings
   # are fixed.
   Analysis:
-    needs: Detect-Changes
+    needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@912071299bcd80c72d382e7eb55386345c53e6c5
     with:
@@ -152,7 +152,7 @@ jobs:
   # clang-tidy (PelePhysics' checks, through AMReX's mmclt.py database of
   # units that passed), with and without EB.
   Pele-CI:
-    needs: Detect-Changes
+    needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     permissions:
       actions: read  # clang-tidy's databases of earlier runs
@@ -174,7 +174,7 @@ jobs:
   # Report-only (not in CI-Status), as in PelePhysics, so that a CodeQL or
   # upload outage does not block a PR.
   CodeQL:
-    needs: Detect-Changes
+    needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     permissions:
       actions: read
