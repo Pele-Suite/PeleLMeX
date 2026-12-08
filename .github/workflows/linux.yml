@@ -20,7 +20,7 @@ defaults:
 
 # Strict warnings for every GNUmake build, counted in each job's Warnings
 # Report with PelePhysics' logged_make.sh and count_warnings.sh, as
-# PeleLMeX-CI's CPU-GNUmake: only the PeleLMeX builds are logged, and no
+# PeleLMeX-CI's GNUmake: only the PeleLMeX builds are logged, and no
 # -Werror, so the third-party code the jobs also build (AMReX's tools,
 # PelePhysics' TurbInflowGenerator) cannot fail them. AMReX's
 # comps/gnu.mak assigns CXXFLAGS, which overrides a CXXFLAGS environment

@@ -15,669 +15,192 @@ concurrency:
   group: ${{github.workflow}}-${{github.ref}}
   cancel-in-progress: ${{github.event_name == 'pull_request'}}
 
-# Run steps with bash -eo pipefail, so `build | tee log` fails with the build.
+# Run steps with bash -eo pipefail, so a failing command stops the step.
 defaults:
   run:
     shell: bash
 
-# Caching: PelePhysics' setup-ccache and save-ccache actions, as in
-# PelePhysics' own CI and PeleC's. Only development saves the ccaches
-# (keep-caches.yml keeps them from being evicted); PRs restore development's.
-# A PR's own runs would each store a full copy and push development's out of
-# the 10 GB limit. setup-ccache also pins SUNDIALS' configure time, which
-# would otherwise change every file's cache keys on every run.
-
-env:
-  # PelePhysics' warning count, shared with PelePhysics' and PeleC's CI: the
-  # compiler diagnostics in a log, outside the submodules and ThirdParty.
-  COUNT_WARNINGS: ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/count_warnings.sh
-  # PelePhysics' make wrapper: copies make's output to BUILD_LOG, with
-  # repository-relative paths for the sources a case names without a
-  # directory, so that the count and the annotations see the right file.
-  LOGGED_MAKE: ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/logged_make.sh
+# Every job is one of PelePhysics' reusable workflows, shared with
+# PelePhysics' and PeleC's CI: this file only lists PeleLMeX's
+# configurations. Each `uses:` names the commit of the PelePhysics
+# submodule, whose scripts and actions the workflows run: bump them
+# together with the submodule (Pele-CI's Check warns when they differ).
+#
+# Caching is the workflows' own: each job restores development's ccache,
+# and only development saves (keep-caches.yml keeps them alive,
+# cleanup-cache.yml drops the old ones).
 
 jobs:
-  # Whether this run changes anything but docs: PelePhysics' Detect-Changes,
-  # with its shared list of docs files, as in PelePhysics' own CI. The ref
-  # is the PelePhysics submodule's commit.
-  # Docs-only changes skip the builds: every job but codespell needs
-  # Formatting.
+  # Whether this run changes anything but docs. Docs-only changes skip the
+  # builds; Checks' codespell still runs.
   Detect-Changes:
     # A called workflow can only narrow the caller's token permissions, so
     # grant here what its filter job needs.
     permissions:
       contents: read
       pull-requests: read
-    # The submodule's commit: bump the two together.
     uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@912071299bcd80c72d382e7eb55386345c53e6c5
 
-  Formatting:
+  # clang-format over Source and Exec, codespell, and .clang-format and
+  # .clang-tidy the same as PelePhysics'.
+  Checks:
+    needs: Detect-Changes
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-checks.yml@912071299bcd80c72d382e7eb55386345c53e6c5
+    with:
+      format-dirs: Source Exec
+      source-changes: ${{ needs['Detect-Changes'].outputs['has-source-changes'] == 'true' }}
+
+  # The GNUmake build (GNUmakefile, Make.PeleLMeX), which the CMake builds
+  # do not read: FlameSheet in 2D, debug, run for one step.
+  GNUmake:
     needs: Detect-Changes
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
-    runs-on: ubuntu-latest
-    steps:
-    - name: Clone
-      uses: actions/checkout@v7
-    # PelePhysics only (not its submodules), for check-format
-    - name: PelePhysics
-      run: git submodule update --init --depth 1 Submodules/PelePhysics
-    # Copies, not links (clones without submodules, Windows): keep them equal
-    - name: Same .clang-format and .clang-tidy as PelePhysics
-      run: |
-        cmp .clang-format Submodules/PelePhysics/.clang-format
-        cmp .clang-tidy Submodules/PelePhysics/.clang-tidy
-    - name: Check formatting
-      uses: ./Submodules/PelePhysics/.github/actions/check-format
-      with:
-        dirs: Source Exec
-  CPU-GNUmake:
-    needs: Formatting
-    runs-on: ubuntu-24.04
-    env:
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}
-      # LOGGED_MAKE's log, relative: each build's report reads the one in
-      # its working directory.
-      BUILD_LOG: build-output.txt
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Setup
-        run: echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-      # Installs ccache (on macOS it comes from brew, in Dependencies) and
-      # restores development's cache. Defined once here and reused
-      # (*setup_ccache) by the other build jobs, which each set CACHE_KEY.
-      - &setup_ccache
-        name: Set Up Ccache
-        uses: ./Submodules/PelePhysics/.github/actions/setup-ccache
-        with:
-          key: ${{env.CACHE_KEY}}
-      - name: TPL
-        working-directory: ./Exec/RegTests/FlameSheet
-        run: make COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
-      - name: FlameSheet debug make
-        working-directory: ./Exec/RegTests/FlameSheet
-        run: |
-          ccache -z
-          ${LOGGED_MAKE} -j ${{env.NPROCS}} DIM=2 KEEP_BUILDINFO_CPP=TRUE USE_CCACHE=TRUE COMP=gnu USE_MPI=FALSE DEBUG=TRUE
-      - name: FlameSheet ccache report
-        run: ccache -s
-      - name: FlameSheet debug test
-        working-directory: ./Exec/RegTests/FlameSheet
-        run: ./PeleLMeX2d.gnu.DEBUG.drm19.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1
-      # Trims the cache to what this run used and saves it, on development
-      # only and only after a successful job. Reused (*save_ccache) by the
-      # other build jobs. The condition is save-ccache's own, checked here
-      # too so that a skipped step does not load the action: off
-      # development, the reference comparison leaves the submodule at
-      # development's commit.
-      - &save_ccache
-        name: Save Ccache
-        if: env.SAVE_CCACHE == 'true'
-        uses: ./Submodules/PelePhysics/.github/actions/save-ccache
-      # After Save Ccache, so that a warning does not stop development saving
-      # its cache, and also after a failed build or test.
-      - name: FlameSheet debug report
-        if: ${{ !cancelled() }}
-        working-directory: ./Exec/RegTests/FlameSheet
-        run: ${COUNT_WARNINGS} build-output.txt
-  CPU-CMake:
-    needs: Formatting
-    runs-on: ${{matrix.os}}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-latest]
-        build_type: [Release, Debug]
-        enable_eb: [EB-OFF, EB-ON]
-        dim: [2, 3]
-        include:
-          - os: macos-latest
-            procs: $(sysctl -n hw.ncpu)
-            reference_comparison: ON
-          - os: ubuntu-24.04
-            procs: $(nproc)
-            reference_comparison: OFF
-          - enable_eb: EB-OFF
-            use_eb: "OFF"
-          - enable_eb: EB-ON
-            use_eb: "ON"
-        exclude:
-          - os: macos-latest
-            build_type: Debug
-    env:
-      # Compare with development, except on development itself.
-      DO_REF_COMPARE: ${{matrix.reference_comparison == 'ON' && github.ref != 'refs/heads/development'}}
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}-${{matrix.os}}-${{matrix.dim}}d-${{matrix.build_type}}-${{matrix.enable_eb}}
-      CTEST_ARGS: -LE no-ci
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      # Before setup-python: the script deletes the hosted tool cache, where
-      # setup-python installs Python.
-      - name: Free Disk Space
-        if: runner.os == 'Linux'
-        run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/ubuntu_free_disk_space.sh
-      - name: Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - name: Setup
-        run: |
-          echo "NPROCS=${{matrix.procs}}" >> $GITHUB_ENV
-      # AMReX's script: compilers and OpenMPI.
-      - name: Dependencies (Ubuntu)
-        if: runner.os == 'Linux'
-        run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
-      - name: Dependencies (macOS)
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
-        run: |
-          brew install open-mpi automake ccache
-      - name: Python packages
-        # Only the tests use them.
-        run: pip install pynose numpy pandas
-      - *setup_ccache
-      # Debug keeps only line tables (-g1), enough for a backtrace: with
-      # full debug info these were the largest caches, about 465 MB each.
-      - name: Configure
-        run: |
-          cmake -B${{runner.workspace}}/build \
-          -DCMAKE_INSTALL_PREFIX:PATH=${{runner.workspace}}/install \
-          -DCMAKE_BUILD_TYPE:STRING=${{matrix.build_type}} \
-          -DCMAKE_CXX_FLAGS_DEBUG:STRING="-O0 -g1" \
-          -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-          -DPELE_DIM:STRING=${{matrix.dim}} \
-          -DPELE_ENABLE_MPI:BOOL=ON \
-          -DAMReX_TESTING:BOOL=ON \
-          -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
-          -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
-          -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
-          -DPELE_SAVE_GOLDS:BOOL=${{env.DO_REF_COMPARE == 'true' && 'ON' || 'OFF'}} \
-          -DPELE_SAVED_GOLDS_DIRECTORY=${{runner.workspace}}/build \
-          ${{github.workspace}}
-      - name: Build
-        run: |
-          ccache -z
-          cmake --build ${{runner.workspace}}/build \
-            --parallel ${{env.NPROCS}} 2>&1 | tee -a ${{runner.workspace}}/build-output.txt
-      - name: Ccache Report
-        run: ccache -s
-      - name: Test
-        working-directory: ${{runner.workspace}}/build
-        run: ctest ${CTEST_ARGS} -VV --output-on-failure
-      - name: Checkout Reference Version
-        if: env.DO_REF_COMPARE == 'true'
-        run : |
-          # Development is checked out over this work tree, so the reference
-          # build sits next to it exactly as development's own build does and,
-          # with CCACHE_BASEDIR, hits development's cache entries. Keep this
-          # PelePhysics' target helper, which development's submodule may not
-          # have, and its warning count, so the Report below counts with
-          # this commit's script as on Linux.
-          cp ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/ctest_targets.py \
-             ${{github.workspace}}/Submodules/PelePhysics/.github/scripts/count_warnings.sh ${{runner.temp}}/
-          echo "COUNT_WARNINGS=${{runner.temp}}/count_warnings.sh" >> "${GITHUB_ENV}"
-          git fetch --depth=1 https://github.com/Pele-Suite/PeleLMeX.git development
-          git checkout FETCH_HEAD
-          git submodule update --recursive --depth=1
-      - name: Configure Reference
-        if: env.DO_REF_COMPARE == 'true'
-        run: |
-          # CMake File API query: the configure writes the codemodel that
-          # ctest_targets.py reads to map test commands to targets.
-          QUERY=${{runner.workspace}}/build-reference/.cmake/api/v1/query
-          mkdir -p ${QUERY}
-          touch ${QUERY}/codemodel-v2
-          cmake -B${{runner.workspace}}/build-reference \
-          -DCMAKE_INSTALL_PREFIX:PATH=${{runner.workspace}}/install-reference \
-          -DCMAKE_BUILD_TYPE:STRING=${{matrix.build_type}} \
-          -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-          -DPELE_DIM:STRING=${{matrix.dim}} \
-          -DPELE_ENABLE_MPI:BOOL=ON \
-          -DAMReX_TESTING:BOOL=ON \
-          -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
-          -DPELE_ENABLE_FCOMPARE:BOOL=ON \
-          -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=ON \
-          -DPELE_REFERENCE_GOLDS_DIRECTORY:STRING=${{runner.workspace}}/build  \
-          -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
-          ${{github.workspace}}
-      - name: Build Reference Version
-        if: env.DO_REF_COMPARE == 'true'
-        run : |
-          ccache -z
-          # The reference build only produces plotfiles for the comparison:
-          # build just the executables its tests run.
-          TARGETS=$(python3 ${{runner.temp}}/ctest_targets.py ${{runner.workspace}}/build-reference ${CTEST_ARGS}) \
-            || { echo "::warning::could not list the test targets, building all"; TARGETS=""; }
-          echo "Building: ${TARGETS:-all targets}"
-          cmake --build ${{runner.workspace}}/build-reference --parallel ${{env.NPROCS}} ${TARGETS:+--target ${TARGETS}}
-          ccache -s
-      - name: Test Reference and Compare
-        if: env.DO_REF_COMPARE == 'true'
-        working-directory: ${{runner.workspace}}/build-reference
-        run : |
-          ctest ${CTEST_ARGS} -VV --output-on-failure
-      - *save_ccache
-      # After Save Ccache, so that a warning does not stop development saving
-      # its cache (as in PelePhysics' CI), and also after a failed build.
-      - name: Report
-        if: ${{ !cancelled() }}
-        run: ${COUNT_WARNINGS} ${{runner.workspace}}/build-output.txt
-  CPU-CMake-Hypre:
-    # AMReX's composite (all AMR levels) hypre/AlgMG solvers: PeleLMeX built
-    # with hypre, with and without EB, running the regression tests that
-    # need it
-    needs: Formatting
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - enable_eb: EB-OFF
-            use_eb: "OFF"
-            targets: "PeleLMeX-FlameSheet"
-          - enable_eb: EB-ON
-            use_eb: "ON"
-            targets: "PeleLMeX-EB_FlowPastCylinder PeleLMeX-EB_BackwardStepFlame"
-    env:
-      HYPRE_VERSION: 2.32.0
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}-${{matrix.enable_eb}}
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Setup
-        run: |
-          echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-          # The Restore/Save Hypre path, expanded for the build. No version in
-          # it (the cache key has it), so keep-caches.yml can restore it
-          # without parsing the key.
-          echo "HYPRE_INSTALL=${HOME}/.cache/hypre-install" >> $GITHUB_ENV
-      - name: Dependencies
-        run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
-      - *setup_ccache
-      - name: Toolchain ID
-        # The MPI and compiler versions, for the Hypre key: a runner image
-        # with a new OpenMPI or compiler builds Hypre again.
-        run: echo "TOOLCHAIN_ID=$({ mpirun --version; mpicc --version; } 2>&1 | shasum -a 256 | cut -c1-8)" >> $GITHUB_ENV
-      # Restore only, and save only from development (setup-ccache's
-      # SAVE_CCACHE), like the ccaches: a PR builds Hypre itself if
-      # development has no copy.
-      - name: Restore Hypre
-        id: cache-hypre
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/hypre-install
-          key: hypre-${{env.HYPRE_VERSION}}-${{runner.os}}-${{runner.arch}}-openmpi-${{env.TOOLCHAIN_ID}}
-      - name: Build Hypre
-        if: steps.cache-hypre.outputs.cache-hit != 'true'
-        run: |
-          wget -q https://github.com/hypre-space/hypre/archive/refs/tags/v${HYPRE_VERSION}.tar.gz
-          tar xfz v${HYPRE_VERSION}.tar.gz
-          cd hypre-${HYPRE_VERSION}/src
-          # hypre's C sources typedef bool: keep C17 for compilers defaulting to C23
-          ./configure --prefix=${HYPRE_INSTALL} --with-cxxstandard=17 CFLAGS="-O2 -std=gnu17"
-          make -j ${{env.NPROCS}}
-          make install
-      - name: Save Hypre
-        if: env.SAVE_CCACHE == 'true' && steps.cache-hypre.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/hypre-install
-          key: ${{steps.cache-hypre.outputs.cache-primary-key}}
-      - name: Configure
-        run: |
-          cmake -B${{runner.workspace}}/build-hypre \
-          -DCMAKE_BUILD_TYPE:STRING=Release \
-          -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-          -DPELE_DIM:STRING=2 \
-          -DPELE_ENABLE_MPI:BOOL=ON \
-          -DAMReX_TESTING:BOOL=ON \
-          -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
-          -DPELE_ENABLE_HYPRE:BOOL=ON \
-          -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
-          -DHYPRE_ROOT:PATH=${HYPRE_INSTALL} \
-          -DCMAKE_PREFIX_PATH:PATH=${HYPRE_INSTALL} \
-          -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
-          ${{github.workspace}}
-      - name: Build
-        run: |
-          ccache -z
-          cmake --build ${{runner.workspace}}/build-hypre --target ${{matrix.targets}} \
-            --parallel ${{env.NPROCS}}
-          ccache -s
-      - name: Test
-        run: |
-          cd ${{runner.workspace}}/build-hypre
-          ctest -R composite -VV --output-on-failure
-      - *save_ccache
-  CPU-CMake-SINGLE:
-    needs: Formatting
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        enable_eb: [EB-OFF, EB-ON]
-        dim: [2, 3]
-        include:
-          - enable_eb: EB-OFF
-            use_eb: "OFF"
-          - enable_eb: EB-ON
-            use_eb: "ON"
-    env:
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}-${{matrix.dim}}d-${{matrix.enable_eb}}-single
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Setup
-        run: |
-          echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-      - name: Dependencies
-        run: ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/dependencies.sh
-      - *setup_ccache
-      - name: Configure
-        run: |
-          cmake -B${{runner.workspace}}/build-${{matrix.dim}}d-${{matrix.enable_eb}}-single \
-          -DCMAKE_INSTALL_PREFIX:PATH=${{runner.workspace}}/install-${{matrix.dim}}d-${{matrix.enable_eb}}-single \
-          -DCMAKE_BUILD_TYPE:STRING=Release \
-          -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-          -DPELE_DIM:STRING=${{matrix.dim}} \
-          -DPELE_PRECISION:STRING=SINGLE \
-          -DCMAKE_CXX_FLAGS:STRING=-Wno-float-conversion \
-          -DPELE_ENABLE_MPI:BOOL=ON \
-          -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
-          -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
-          -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
-          ${{github.workspace}}
-      - name: Build
-        run: |
-          ccache -z
-          cmake --build ${{runner.workspace}}/build-${{matrix.dim}}d-${{matrix.enable_eb}}-single \
-            --parallel ${{env.NPROCS}} 2>&1 | tee -a ${{runner.workspace}}/build-output.txt
-      - name: Ccache Report
-        run: ccache -s
-      - *save_ccache
-      # After Save Ccache, so that a warning does not stop development saving
-      # its cache (as in PelePhysics' CI), and also after a failed build.
-      - name: Report
-        if: ${{ !cancelled() }}
-        run: ${COUNT_WARNINGS} ${{runner.workspace}}/build-output.txt
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-gnumake.yml@912071299bcd80c72d382e7eb55386345c53e6c5
+    with:
+      label: 'gcc, 2D, debug: build and run'
+      make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
+      setup: make -C Exec/RegTests/FlameSheet COMP=gnu USE_MPI=FALSE DEBUG=TRUE TPL
+      builds: >-
+        [{"dir": "Exec/RegTests/FlameSheet", "args": "DIM=2 KEEP_BUILDINFO_CPP=TRUE",
+          "run": "./PeleLMeX2d.gnu.DEBUG.drm19.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1"}]
 
-  GPU-Nvidia:
-    name: GPU-CUDA
-    needs: [Formatting, CPU-GNUmake]
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        enable_eb: [EB-OFF, EB-ON]
-        include:
-          - enable_eb: EB-OFF
-            use_eb: "OFF"
-          - enable_eb: EB-ON
-            use_eb: "ON"
-      fail-fast: false
-    env:
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}-${{matrix.enable_eb}}
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Setup
-        run: |
-          echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-      - name: Dependencies
-        run: |
-          ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/ubuntu_free_disk_space.sh
-          ${{github.workspace}}/Submodules/PelePhysics/.github/workflows/dependencies/dependencies_cuda.sh
-      - *setup_ccache
-      - name: Configure
-        run: |
-          # dependencies_cuda.sh puts nvcc on GITHUB_PATH and sets CUDA_HOME
-          # and LD_LIBRARY_PATH in GITHUB_ENV.
-          cmake -Bbuild-cuda \
-            -DCMAKE_BUILD_TYPE:STRING=Release \
-            -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-            -DPELE_ENABLE_MPI:BOOL=OFF \
-            -DPELE_ENABLE_CUDA:BOOL=ON \
-            -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
-            -DAMReX_CUDA_ERROR_CAPTURE_THIS:BOOL=ON \
-            -DCMAKE_CUDA_ARCHITECTURES:STRING=80 \
-            ${{github.workspace}}
-      - name: Build
-        run: |
-          ccache -z
-          cmake --build build-cuda --parallel ${{env.NPROCS}}
-      - name: Ccache Report
-        run: ccache -s
-      - *save_ccache
-  GPU-AMD:
-    name: GPU-HIP
-    needs: [Formatting, CPU-GNUmake]
-    runs-on: ubuntu-24.04
-    env:
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Setup
-        run: |
-          echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-      # PelePhysics' script: AMReX's ROCm install (ROCm 7.2.4, after freeing
-      # disk space), with ROCm on PATH for the later steps.
-      - name: Dependencies
-        run: ${{github.workspace}}/Submodules/PelePhysics/.github/workflows/dependencies/dependencies_hip.sh
-      - *setup_ccache
-      - name: Configure
-        run: |
-          hipcc --version
-          cmake -B${{runner.workspace}}/build-hip \
-          -DCMAKE_BUILD_TYPE:STRING=Release \
-          -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-          -DCMAKE_CXX_COMPILER:STRING=$(which clang++) \
-          -DCMAKE_C_COMPILER:STRING=$(which clang) \
-          -DPELE_ENABLE_MPI:BOOL=OFF \
-          -DPELE_ENABLE_HIP:BOOL=ON \
-          -DAMReX_AMD_ARCH:STRING=gfx90a \
-          -DCMAKE_HIP_ARCHITECTURES:STRING=gfx90a \
-          -DAMDGPU_TARGETS:STRING=gfx90a \
-          -DGPU_TARGETS:STRING=gfx90a \
-          -DAMReX_GPU_RDC:BOOL=OFF \
-          -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
-          ${{github.workspace}}
-      - name: Build
-        run: |
-          ccache -z
-          cmake --build ${{runner.workspace}}/build-hip --parallel ${{env.NPROCS}}
-      - name: Ccache Report
-        run: ccache -s
-      - *save_ccache
-  GPU-Intel:
-    name: GPU-SYCL
-    needs: [Formatting, CPU-GNUmake]
-    runs-on: ubuntu-24.04
-    env:
-      CACHE_KEY: ccache-${{github.workflow}}-${{github.job}}
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Setup
-        run: |
-          echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-      # PelePhysics' script: AMReX's oneAPI install, with oneAPI's
-      # environment (setvars.sh) loaded in the later steps.
-      - name: Dependencies
-        run: |
-          ${{github.workspace}}/Submodules/PelePhysics/Submodules/amrex/.github/workflows/dependencies/ubuntu_free_disk_space.sh
-          ${{github.workspace}}/Submodules/PelePhysics/.github/workflows/dependencies/dependencies_dpcpp.sh
-      # Depend mode, as AMReX's oneAPI jobs: hash the headers the compiler
-      # lists instead of preprocessing, which is slow with icpx.
-      - name: Set Up Ccache
-        uses: ./Submodules/PelePhysics/.github/actions/setup-ccache
-        with:
-          key: ${{env.CACHE_KEY}}
-          depend: true
-      - name: Configure
-        run: |
-          cmake -B${{runner.workspace}}/build-sycl \
-            -DCMAKE_BUILD_TYPE:STRING=Release \
-            -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
-            -DCMAKE_CXX_COMPILER:STRING=$(which icpx) \
-            -DCMAKE_C_COMPILER:STRING=$(which icx) \
-            -DCMAKE_CXX_FLAGS:STRING=-fsycl \
-            -DPELE_ENABLE_MPI:BOOL=OFF \
-            -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
-            -DPELE_ENABLE_SYCL:BOOL=ON \
-            ${{github.workspace}}
-      - name: Build
-        run: |
-          ccache -z
-          cmake --build ${{runner.workspace}}/build-sycl --parallel ${{env.NPROCS}}
-      - name: Ccache Report
-        run: ccache -s
-      - *save_ccache
-  # clang-tidy with PelePhysics' shared checks and actions (see
-  # setup-clang-tidy's description).
-  Lint-clang-tidy:
-    needs: Formatting
-    runs-on: ubuntu-24.04
+  # The CMake builds and their ctest runs (-LE no-ci), with MPI:
+  # - Linux, gcc: 2D and 3D, with and without EB, Release and Debug (Debug
+  #   with line tables only, -g1: full debug info made the largest caches);
+  # - macOS: the same in Release, each comparing its plot files with
+  #   development's build (except on development itself);
+  # - hypre: AMReX's composite (all AMR levels) hypre/AlgMG solvers, with
+  #   and without EB, running the tests that need them (-R composite).
+  #   .github/scripts/install_hypre.sh builds hypre (AMReX's CI version)
+  #   when its cache misses; the key is the old CPU-CMake-Hypre job's, so
+  #   development's install carries over;
+  # - single precision: built, warnings counted, not run (the tests' checks
+  #   are set for double).
+  Tests:
+    needs: Detect-Changes
+    if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@912071299bcd80c72d382e7eb55386345c53e6c5
+    with:
+      python-packages: pynose pandas
+      configs: >-
+        [{"name": "2d", "label": "gcc, 2D", "mpi": true, "free_disk": true,
+          "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
+         {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "free_disk": true,
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "3d", "label": "gcc, 3D", "mpi": true, "free_disk": true,
+          "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
+         {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "free_disk": true,
+          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "2d-debug", "label": "gcc, 2D, Debug", "mpi": true, "free_disk": true,
+          "build_type": "Debug", "ctest_args": "-LE no-ci",
+          "cmake_args": "-DPELE_DIM=2 -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
+         {"name": "2d-eb-debug", "label": "gcc, 2D EB, Debug", "mpi": true, "free_disk": true,
+          "build_type": "Debug", "ctest_args": "-LE no-ci",
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
+         {"name": "3d-debug", "label": "gcc, 3D, Debug", "mpi": true, "free_disk": true,
+          "build_type": "Debug", "ctest_args": "-LE no-ci",
+          "cmake_args": "-DPELE_DIM=3 -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
+         {"name": "3d-eb-debug", "label": "gcc, 3D EB, Debug", "mpi": true, "free_disk": true,
+          "build_type": "Debug", "ctest_args": "-LE no-ci",
+          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
+         {"name": "macos-2d", "label": "macOS, 2D", "os": "macos-latest", "mpi": true, "reference": true,
+          "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
+         {"name": "macos-2d-eb", "label": "macOS, 2D EB", "os": "macos-latest", "mpi": true, "reference": true,
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "macos-3d", "label": "macOS, 3D", "os": "macos-latest", "mpi": true, "reference": true,
+          "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
+         {"name": "macos-3d-eb", "label": "macOS, 3D EB", "os": "macos-latest", "mpi": true, "reference": true,
+          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "hypre", "label": "gcc, 2D, hypre", "mpi": true,
+          "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
+          "install_key": "hypre-2.32.0", "build_tests": true, "ctest_args": "-R composite",
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
+         {"name": "hypre-eb", "label": "gcc, 2D EB, hypre", "mpi": true,
+          "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
+          "install_key": "hypre-2.32.0", "build_tests": true, "ctest_args": "-R composite",
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
+         {"name": "single-2d", "label": "gcc, 2D, single: build only", "mpi": true, "build_only": true,
+          "cmake_args": "-DPELE_DIM=2 -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"},
+         {"name": "single-2d-eb", "label": "gcc, 2D EB, single: build only", "mpi": true, "build_only": true,
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"},
+         {"name": "single-3d", "label": "gcc, 3D, single: build only", "mpi": true, "build_only": true,
+          "cmake_args": "-DPELE_DIM=3 -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"},
+         {"name": "single-3d-eb", "label": "gcc, 3D EB, single: build only", "mpi": true, "build_only": true,
+          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"}]
+
+  # The 2D tests with the sanitizers and AMReX's checks (PelePhysics'
+  # checked preset), and gcc's line coverage of PeleLMeX's and
+  # PelePhysics' Source, by directory in the job summary (the report is
+  # the artifact coverage-coverage-2d). Serial, building only what the
+  # tests run. Report-only (not in CI-Status) until their first findings
+  # are fixed.
+  Analysis:
+    needs: Detect-Changes
+    if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@912071299bcd80c72d382e7eb55386345c53e6c5
+    with:
+      python-packages: pynose pandas
+      configs: >-
+        [{"name": "checked-2d", "label": "gcc, 2D: sanitizers and AMReX checks", "preset": "checked",
+          "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
+         {"name": "checked-2d-eb", "label": "gcc, 2D EB: sanitizers and AMReX checks", "preset": "checked",
+          "build_tests": true, "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "coverage-2d", "label": "gcc, 2D: coverage", "preset": "coverage",
+          "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"}]
+
+  # The GPU builds (compile-only: the runners have no device) and
+  # clang-tidy (PelePhysics' checks, through AMReX's mmclt.py database of
+  # units that passed), with and without EB.
+  Pele-CI:
+    needs: Detect-Changes
+    if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
     permissions:
+      actions: read  # clang-tidy's databases of earlier runs
       contents: read
-      actions: read  # the clang-tidy databases of earlier runs
-    strategy:
-      matrix:
-        enable_eb: [EB-OFF, EB-ON]
-        include:
-          - enable_eb: EB-OFF
-            use_eb: "OFF"
-          - enable_eb: EB-ON
-            use_eb: "ON"
-      fail-fast: false
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Set Up Clang-Tidy
-        uses: ./Submodules/PelePhysics/.github/actions/setup-clang-tidy
-        with:
-          name: ${{matrix.enable_eb}}
-      - name: Configure
-        run: |
-          cmake -C Submodules/PelePhysics/Support/clang-tidy/build.cmake \
-          -B${{runner.workspace}}/build-clang-tidy \
-          -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
-          ${{github.workspace}}
-      - name: Check
-        uses: ./Submodules/PelePhysics/.github/actions/run-clang-tidy
-        with:
-          build-dir: ${{runner.workspace}}/build-clang-tidy
-  Lint-codeql:
-    needs: Formatting
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - name: Configure
-        run: |
-          echo "NPROCS=$(nproc)" >> $GITHUB_ENV
-          cmake -G "Unix Makefiles" -B${{runner.workspace}}/build-codeql \
-          -DCMAKE_BUILD_TYPE:STRING=Debug \
-          -DCMAKE_CXX_COMPILER:STRING=clang++ \
-          -DCMAKE_C_COMPILER:STRING=clang \
-          -DPELE_ENABLE_MPI:BOOL=OFF \
-          -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
-          -DPELE_ENABLE_CLANG_TIDY:BOOL=OFF \
-          ${{github.workspace}}
-      # Builds the submodules' targets before CodeQL starts, so that it does
-      # not extract their compiled sources, whose results are filtered out
-      # below anyway (their headers are still analysed through PeleLMeX's).
-      # A submodule's directory builds all its targets in parallel, where the
-      # top-level Makefile builds a list of targets one at a time. No ccache
-      # in this job: CodeQL sees only the compiles that run, and a launcher
-      # would also serve the build below.
-      - name: Prebuild the submodules
-        working-directory: ${{runner.workspace}}/build-codeql
-        run: |
-          for dir in Submodules/PelePhysics/Submodules/amrex \
-                     Submodules/PelePhysics/Submodules/sundials \
-                     Submodules/AMReX-Hydro \
-                     Submodules/PelePhysics/Testing/Exec/Radiation; do
-            make -C "${dir}" -j ${{env.NPROCS}}
-          done
-          libs=$(make help | sed -n 's/^\.\.\. \(PelePhysicsLib-[^ ]*\).*/\1/p')
-          if [ -z "${libs}" ]; then
-            echo "::error::No PelePhysicsLib-* targets to prebuild"
-            exit 1
-          fi
-          make -j ${{env.NPROCS}} ${libs}
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
-        with:
-          languages: cpp
-          queries: +security-and-quality
-          config-file: ./.github/codeql/codeql-config.yml
-          # No TRAP cache: one is about 1.5 GB, against the 10 GB that the
-          # ccaches share.
-          trap-caching: false
-      - name: Build
-        run: |
-          cmake --build ${{runner.workspace}}/build-codeql --parallel ${{env.NPROCS}}
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4
-        with:
-          category: "/language:cpp"
-          upload: False
-          output: sarif-results
-      - name: Filter CodeQL sarif
-        uses: advanced-security/filter-sarif@2da736ff05ef065cb2894ac6892e47b5eac2c3c0 # v1.1
-        with:
-          patterns: |
-            -**/Submodules/sundials/**
-            -**/Submodules/amrex/**
-            -**/Submodules/AMReX-Hydro/**
-            -**/Submodules/PelePhysics/**
-          input: sarif-results/cpp.sarif
-          output: sarif-results/cpp.sarif
-      - name: Upload CodeQL sarif
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: sarif-results/cpp.sarif
-  Lint-codespell:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Clone
-        uses: actions/checkout@v7
-      # pipx is on the runner: no Python setup or install step, as in
-      # PelePhysics' CI.
-      - name: Run codespell
-        run: pipx run codespell
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-ci.yml@912071299bcd80c72d382e7eb55386345c53e6c5
+    with:
+      free-disk-space: true
+      gpu: >-
+        [{"backend": "cuda", "label": "CUDA"},
+         {"backend": "cuda", "name": "cuda-eb", "label": "CUDA, EB", "cmake_args": "-DPELE_ENABLE_EB=ON"},
+         {"backend": "hip", "label": "HIP"},
+         {"backend": "sycl", "label": "SYCL"}]
+      lint: >-
+        [{"name": "eb-off", "label": "EB off"},
+         {"name": "eb-on", "label": "EB on", "cmake_args": "-DPELE_ENABLE_EB=ON"}]
+
+  # CodeQL over PeleLMeX's own sources: the submodules are built first and
+  # their results left out (PelePhysics' own CodeQL analyses its code).
+  # Report-only (not in CI-Status), as in PelePhysics, so that a CodeQL or
+  # upload outage does not block a PR.
+  CodeQL:
+    needs: Detect-Changes
+    if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-codeql.yml@912071299bcd80c72d382e7eb55386345c53e6c5
+    with:
+      codeql-exclude: |
+        -**/Submodules/PelePhysics/**
 
   # The one check for branch protection to require. A job skipped by its own
   # `if:` (docs-only changes) does not expand its matrix, so its per-entry
   # checks never report and a PR requiring them waits forever; skipped jobs
   # pass here. It also fails when Detect-Changes fails, which would otherwise
-  # skip every build. As PelePhysics' CI-Status.
+  # skip every build.
   CI-Status:
-    needs: [Detect-Changes, Formatting, CPU-GNUmake, CPU-CMake, CPU-CMake-Hypre, CPU-CMake-SINGLE, GPU-Nvidia, GPU-AMD, GPU-Intel, Lint-codeql, Lint-codespell, Lint-clang-tidy]
+    needs: [Detect-Changes, Checks, GNUmake, Tests, Pele-CI]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Check the job results
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      - name: Clone
+        uses: actions/checkout@v7
+      # PelePhysics only (not its submodules), for the ci-status action
+      - name: PelePhysics
+        run: git submodule update --init --depth 1 Submodules/PelePhysics
+      - name: Check the Job Results
+        uses: ./Submodules/PelePhysics/.github/actions/ci-status
+        with:
+          needs: ${{ toJSON(needs) }}
