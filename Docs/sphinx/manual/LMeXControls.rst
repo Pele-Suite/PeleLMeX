@@ -899,6 +899,59 @@ solver tolerance.
     hypre_mlnodelap.hypre_solver = FlexGMRES
     hypre_mlnodelap.hypre_preconditioner = BoomerAMG
 
+Electric field solver
+^^^^^^^^^^^^^^^^^^^^^
+
+With ``USE_PLASMA = TRUE``, the electron density and the electric potential are
+solved together, implicitly, by a Jacobian-free Newton-Krylov method: each Newton
+direction is found with AMReX's GMRES, preconditioned by multigrid solves of an
+electron drift-diffusion operator (AMReX's ``MLABecLapDrift``) and of a
+Poisson-like operator for the potential.
+
+::
+
+    ef.JFNK_newtonTol = 2.15e-9      # [OPT, DEF=1e-13^(2/3)] Newton tolerance on the scaled residual
+    ef.JFNK_maxNewton = 5            # [OPT, DEF=5] Maximum number of Newton iterations
+    ef.JFNK_lambda = 1.0e-7          # [OPT, DEF=1e-7] Relative perturbation of the Jacobian-vector products
+    ef.JFNK_diffType = 1             # [OPT, DEF=1] Jacobian-vector products by one-sided (1) or centered (2) differences
+    ef.GMRES_rel_tol = 1.0e-6        # [OPT, DEF=1e-6] GMRES relative tolerance
+    ef.GMRES_abs_tol = 1.0e-12       # [OPT, DEF=1e-12] GMRES absolute tolerance
+    ef.PC_approx = 1                 # [OPT, DEF=1] Inverse of the electron operator in the potential's block: identity (1) or inverse diagonal (2)
+    ef.PC_damping = 0.9              # [OPT, DEF=0.9] Relaxation of the drift term in the electron operator's smoother
+
+    gmres.krylovBasis_size = 10      # [OPT, DEF=10] GMRES restart length
+    gmres.max_restart = 1            # [OPT, DEF=1] Number of GMRES restarts
+    gmres.verbose = 0                # [OPT, DEF=0] GMRES verbosity
+    gmres.left_precond = 1           # [OPT, DEF=1] Precondition on the left (1) or on the right (0, flexible GMRES)
+
+    ef.precond.diff_verbose = 0      # [OPT, DEF=0] Verbosity of the electron operator's MLMG
+    ef.precond.drift_verbose = 0     # [OPT, DEF=0] Verbosity of the drift operator's MLMG (applied, not solved)
+    ef.precond.Stilda_verbose = 0    # [OPT, DEF=0] Verbosity of the potential operator's MLMG
+    ef.precond.bottom_verbose = 0    # [OPT, DEF=0] Bottom solver verbosity, both solves
+    ef.precond.fixedIter = -1        # [OPT, DEF=-1] If > 0, a fixed number of MLMG iterations, both solves
+    ef.precond.rtol = 1.0e-11        # [OPT, DEF=1e-11] MLMG relative tolerance, both solves
+    ef.precond.atol = 1.0e-14        # [OPT, DEF=1e-14] MLMG absolute tolerance, both solves
+    ef.precond.max_iter = 200        # [OPT, DEF=200] MLMG maximum iterations, both solves
+    ef.precond.bottom_maxiter = 200  # [OPT, DEF=200] Bottom solver maximum iterations, both solves
+    ef.precond.bottom_rtol = -1      # [OPT, DEF=-1] If > 0, bottom solver relative tolerance, both solves
+    ef.precond.max_order = 2         # [OPT, DEF=2] Boundary stencil order, all three operators
+    ef.precond.max_coarsening_level_diff = 100    # [OPT, DEF=100] Coarsening levels, electron operator
+    ef.precond.max_coarsening_level_Stilda = 100  # [OPT, DEF=100] Coarsening levels, potential operator
+    ef.precond.num_pre_smooth = 2    # [OPT, DEF=2] Pre-smoothing sweeps, electron operator
+    ef.precond.num_post_smooth = 2   # [OPT, DEF=2] Post-smoothing sweeps, electron operator
+    ef.precond.diff_bottom_solver = bicgstab      # [OPT, DEF=MLMG's] Bottom solver, electron operator
+    ef.precond.Stilda_bottom_solver = bicgstab    # [OPT, DEF=MLMG's] Bottom solver, potential operator
+    ef.precond.hypre_namespace = ef_precond_hypre # [OPT, DEF=ef_precond_hypre] Hypre options prefix, potential operator
+    ef.precond.Stilda_multigrid_type = geometric  # [OPT, DEF=geometric] Multigrid type, potential operator (geometric, algebraic or hybrid)
+
+The bottom solvers are ``smoother``, ``bicgstab``, ``cg``, ``bicgcg``,
+``cgbicg``, ``hypre``, ``petsc`` or ``algmg``; the electron operator is not
+symmetric and takes the iterative ones only (``smoother`` to ``cgbicg``).
+AMReX's ``MLABecLapDrift`` does not allow a drift entering the domain through a
+Neumann face, such as an ``Outflow``: where the electrons drift back in through
+one, the preconditioner leaves that inflow out.  The Newton residual keeps it, so
+the converged solution is unchanged; only the convergence rate can be.
+
 Active control
 --------------
 
