@@ -47,6 +47,10 @@ PeleLM::Advance(const int is_initIter)
   // TIME
   // Compute time-step size
   m_dt = computeDt(is_initIter, AmrOldTime);
+  if (m_dt_retry > 0.0) {
+    // Redo of a rejected step (advanceWithRetries)
+    m_dt = m_dt_retry;
+  }
 
 #ifdef PELE_USE_SPRAY
   // Create the state MF used for spray interpolation
@@ -209,6 +213,10 @@ PeleLM::Advance(const int is_initIter)
     // SDC iterations
     for (m_sdcIter = 1; m_sdcIter <= m_nSDCmax; ++m_sdcIter) {
       oneSDC(m_sdcIter, advData, diffData);
+      if (m_step_failed) {
+        // Chemistry failed: the step is rejected (advanceWithRetries)
+        return;
+      }
     }
     markIRSample(is_initIter);
 
@@ -495,6 +503,9 @@ PeleLM::oneSDC(
 
     // Integrate chemistry
     advanceChemistry(advData);
+    if (m_step_failed) {
+      return;
+    }
   }
   if (m_verbose > 1) {
     amrex::Real ScalReacEnd =

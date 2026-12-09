@@ -47,8 +47,7 @@ PeleLM::Evolve()
       SprayPostRegrid();
     }
 #endif
-    constexpr int is_init = 0;
-    Advance(is_init);
+    advanceWithRetries();
     m_nstep++;
     m_cur_time += m_dt;
 
@@ -114,6 +113,10 @@ PeleLM::Evolve()
        nans_in_solution);
   }
 
+  if (m_dt < m_min_dt) {
+    amrex::Print() << "\n WARNING: stopping, dt " << m_dt
+                   << " is below amr.min_dt " << m_min_dt << "\n";
+  }
   if (m_verbose > 0) {
     amrex::Print() << "\n >> Final simulation time: " << m_cur_time << "\n";
   }
@@ -259,4 +262,78 @@ PeleLM::checkMessage(const std::string& a_action) const
     take_action = (packed_data[0] != 0);
   }
   return take_action;
+}
+
+// Advance one time step.  With peleLM.max_step_retries > 0, a step whose
+// chemistry integration fails (checkChemistryFailure) is rejected: the state
+// goes back to t^n and the step is redone with dt * peleLM.step_retry_factor,
+// up to max_step_retries times.  dt then grows back by amr.dt_change_max per
+// step (or returns to amr.fixed_dt).
+void
+PeleLM::advanceWithRetries()
+{
+  constexpr int is_init = 0;
+  m_dt_retry = -1.0;
+  m_step_failed = false;
+  if (m_max_step_retries <= 0) {
+    Advance(is_init);
+    return;
+  }
+
+  // Data a failed step changes that Advance does not set again from the
+  // t^n state: the reaction term (I_R, the SDC forcing of the first
+  // iteration) and the dt history used by computeDt.
+  const bool react = (m_incompressible == 0 && m_do_react != 0);
+  amrex::Vector<std::unique_ptr<amrex::MultiFab>> IR_save(finest_level + 1);
+  if (react) {
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      const auto& IR = getLevelDataReactPtr(lev)->I_R;
+      IR_save[lev] = std::make_unique<amrex::MultiFab>(
+        IR.boxArray(), IR.DistributionMap(), IR.nComp(), IR.nGrowVect());
+      amrex::MultiFab::Copy(
+        *IR_save[lev], IR, 0, 0, IR.nComp(), IR.nGrowVect());
+    }
+  }
+  const amrex::Real dt_save = m_dt;
+
+  for (int nretry = 0;; ++nretry) {
+    m_step_failed = false;
+    Advance(is_init);
+    if (!m_step_failed) {
+      break;
+    }
+    if (nretry >= m_max_step_retries) {
+      amrex::Abort(
+        "Chemistry integration failed in step " + std::to_string(m_nstep) +
+        " after " + std::to_string(m_max_step_retries) +
+        " retries (see the CHEMFAIL lines above)");
+    }
+    // Reject the step: back to t^n (Advance copied new -> old at its start)
+    const amrex::Real dt_failed = m_dt;
+    copyStateOldToNew(1);
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      amrex::MultiFab::Copy(
+        m_leveldata_new[lev]->press, m_leveldata_old[lev]->press, 0, 0, 1, 1);
+      amrex::MultiFab::Copy(
+        m_leveldata_new[lev]->gp, m_leveldata_old[lev]->gp, 0, 0,
+        AMREX_SPACEDIM, 0);
+      if (react) {
+        auto& IR = getLevelDataReactPtr(lev)->I_R;
+        amrex::MultiFab::Copy(
+          IR, *IR_save[lev], 0, 0, IR.nComp(), IR.nGrowVect());
+      }
+    }
+    m_dt = dt_save; // computeDt stores it as the previous dt
+    m_dt_retry = dt_failed * m_step_retry_factor;
+    if (m_dt_retry < m_min_dt) {
+      amrex::Abort(
+        "Chemistry integration failed in step " + std::to_string(m_nstep) +
+        " and the retry dt would be below amr.min_dt (see the CHEMFAIL lines "
+        "above)");
+    }
+    amrex::Print() << " Step " << m_nstep << " rejected, redoing it with dt "
+                   << m_dt_retry << " (retry " << nretry + 1 << " of "
+                   << m_max_step_retries << ")\n";
+  }
+  m_dt_retry = -1.0;
 }
