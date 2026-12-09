@@ -71,6 +71,10 @@ public:
   std::unique_ptr<amrex::MLABecLaplacian> m_drift;
   std::unique_ptr<amrex::MLABecLaplacian> m_Stilda;
 
+  // The electron operator's domain BCs, from setDiffOpBCs
+  amrex::Array<amrex::LinOpBCType, AMREX_SPACEDIM> m_diff_lobc{};
+  amrex::Array<amrex::LinOpBCType, AMREX_SPACEDIM> m_diff_hibc{};
+
   // Associated MLMGs
   std::unique_ptr<amrex::MLMG> m_mlmg_diff;
   std::unique_ptr<amrex::MLMG> m_mlmg_drift;

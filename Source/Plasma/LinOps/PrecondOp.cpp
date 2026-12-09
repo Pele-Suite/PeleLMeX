@@ -104,9 +104,9 @@ PrecondOp::setStildaOpScalars(
 void
 PrecondOp::setDiffOpBCs(const amrex::BCRec& a_bcrec)
 {
-  m_diff->setDomainBC(
-    getOpBC(amrex::Orientation::low, a_bcrec),
-    getOpBC(amrex::Orientation::high, a_bcrec));
+  m_diff_lobc = getOpBC(amrex::Orientation::low, a_bcrec);
+  m_diff_hibc = getOpBC(amrex::Orientation::high, a_bcrec);
+  m_diff->setDomainBC(m_diff_lobc, m_diff_hibc);
 }
 
 void
@@ -160,7 +160,47 @@ void
 PrecondOp::setDiffOpCCoeff(
   int lev, const amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM>& a_cCoeff)
 {
-  m_diff->setDriftCoeffs(lev, a_cCoeff);
+  // MLABecLapDrift rejects a drift entering through a Neumann face, where the
+  // ghost cell is the cell itself. Electrons can drift back in through an
+  // outflow, so the preconditioner drops that inflow; the Newton residual
+  // keeps the full flux, so only the convergence rate can change.
+  // setDiffOpBCs must come first.
+  const amrex::Box& domain = m_pelelm->Geom(lev).Domain();
+  amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> cCoeff;
+  for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+    const amrex::MultiFab& c_in = *a_cCoeff[idim];
+    cCoeff[idim].define(
+      c_in.boxArray(), c_in.DistributionMap(), c_in.nComp(), 0);
+    amrex::MultiFab::Copy(cCoeff[idim], c_in, 0, 0, c_in.nComp(), 0);
+    const bool lo_neumann = m_diff_lobc[idim] == amrex::LinOpBCType::Neumann;
+    const bool hi_neumann = m_diff_hibc[idim] == amrex::LinOpBCType::Neumann;
+    if (!lo_neumann && !hi_neumann) {
+      continue;
+    }
+    const amrex::Box lo_face = amrex::bdryLo(domain, idim);
+    const amrex::Box hi_face = amrex::bdryHi(domain, idim);
+    const int ncomp = c_in.nComp();
+    for (amrex::MFIter mfi(cCoeff[idim]); mfi.isValid(); ++mfi) {
+      const amrex::Box& vbx = mfi.validbox();
+      const auto& c = cCoeff[idim].array(mfi);
+      // Inflow is c > 0 through a low face and c < 0 through a high one
+      if (lo_neumann && vbx.intersects(lo_face)) {
+        amrex::ParallelFor(
+          vbx & lo_face, ncomp,
+          [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
+            c(i, j, k, n) = amrex::min(c(i, j, k, n), amrex::Real(0.0));
+          });
+      }
+      if (hi_neumann && vbx.intersects(hi_face)) {
+        amrex::ParallelFor(
+          vbx & hi_face, ncomp,
+          [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
+            c(i, j, k, n) = amrex::max(c(i, j, k, n), amrex::Real(0.0));
+          });
+      }
+    }
+  }
+  m_diff->setDriftCoeffs(lev, amrex::GetArrOfConstPtrs(cCoeff));
 }
 
 void
