@@ -48,7 +48,7 @@ PeleLM::checkChemistryFailure(int lev)
     amrex::TypeList<amrex::ReduceOpSum>{}, amrex::TypeList<amrex::Long>{},
     ldataR_p->functC, amrex::IntVect(0),
     [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
-    -> amrex::GpuTuple<amrex::Long> {
+      -> amrex::GpuTuple<amrex::Long> {
       bool bad = fca[box_no](i, j, k) < 0.0;
       if (!bad && negY > 0.0) {
         amrex::Real rho = 0.0;
@@ -127,15 +127,16 @@ PeleLM::checkChemistryFailure(int lev)
       });
     }
     if (found) {
-      amrex::AllPrint()
-        << "CHEMFAIL " << (w_cvode ? "cvode" : "negY") << " min Y " << w_ymin
-        << " lev " << lev << " SDC iter " << m_sdcIter << " cell " << w_iv
-        << " at ("
-        << AMREX_D_TERM(plo[0] + (w_iv[0] + 0.5) * dx[0],
-                        << ", " << plo[1] + (w_iv[1] + 0.5) * dx[1],
-                        << ", " << plo[2] + (w_iv[2] + 0.5) * dx[2])
-        << ") T^n " << w_T << " (" << nfail << " cells flagged on this rank, "
-        << ncvode << " by CVODE)\n";
+      amrex::AllPrint() << "CHEMFAIL " << (w_cvode ? "cvode" : "negY")
+                        << " min Y " << w_ymin << " lev " << lev << " SDC iter "
+                        << m_sdcIter << " cell " << w_iv << " at ("
+                        << AMREX_D_TERM(
+                             plo[0] + (w_iv[0] + 0.5) * dx[0],
+                             << ", " << plo[1] + (w_iv[1] + 0.5) * dx[1],
+                             << ", " << plo[2] + (w_iv[2] + 0.5) * dx[2])
+                        << ") T^n " << w_T << " (" << nfail
+                        << " cells flagged on this rank, " << ncvode
+                        << " by CVODE)\n";
     }
   }
   amrex::ParallelDescriptor::ReduceLongSum({nfail, ncvode});

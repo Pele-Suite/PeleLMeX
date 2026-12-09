@@ -598,7 +598,8 @@ PeleLM::initialIterations()
     m_step_failed = false;
     Advance(is_init);
     if (m_step_failed) {
-      amrex::Abort("Chemistry integration failed during the initial iterations");
+      amrex::Abort(
+        "Chemistry integration failed during the initial iterations");
     }
 
     // Pass new pressure and gp from New to Old
