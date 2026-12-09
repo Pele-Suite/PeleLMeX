@@ -67,8 +67,10 @@ jobs:
   # The CMake builds and their ctest runs (-LE no-ci), with MPI:
   # - Linux, gcc: 2D and 3D, with and without EB, Release and Debug (Debug
   #   with line tables only, -g1: full debug info made the largest caches);
-  # - macOS: the same in Release, each comparing its plot files with
-  #   development's build (except on development itself);
+  #   the Release ones compare their plot files with development's build
+  #   (except on development itself);
+  # - macOS: the same in Release, without that comparison (macOS runners are
+  #   scarcer and time out more);
   # - hypre: AMReX's composite (all AMR levels) hypre/AlgMG solvers, with
   #   and without EB, running the tests that need them (-R composite).
   #   .github/scripts/install_hypre.sh builds hypre (AMReX's CI version)
@@ -83,13 +85,13 @@ jobs:
     with:
       python-packages: pynose pandas
       configs: >-
-        [{"name": "2d", "label": "gcc, 2D", "mpi": true, "free_disk": true,
+        [{"name": "2d", "label": "gcc, 2D", "mpi": true, "reference": true, "free_disk": true,
           "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
-         {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "free_disk": true,
+         {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "reference": true, "free_disk": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
-         {"name": "3d", "label": "gcc, 3D", "mpi": true, "free_disk": true,
+         {"name": "3d", "label": "gcc, 3D", "mpi": true, "reference": true, "free_disk": true,
           "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
-         {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "free_disk": true,
+         {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "reference": true, "free_disk": true,
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "2d-debug", "label": "gcc, 2D, Debug", "mpi": true, "free_disk": true,
           "build_type": "Debug", "ctest_args": "-LE no-ci",
@@ -103,13 +105,13 @@ jobs:
          {"name": "3d-eb-debug", "label": "gcc, 3D EB, Debug", "mpi": true, "free_disk": true,
           "build_type": "Debug", "ctest_args": "-LE no-ci",
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
-         {"name": "macos-2d", "label": "macOS, 2D", "os": "macos-latest", "mpi": true, "reference": true,
+         {"name": "macos-2d", "label": "macOS, 2D", "os": "macos-latest", "mpi": true,
           "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
-         {"name": "macos-2d-eb", "label": "macOS, 2D EB", "os": "macos-latest", "mpi": true, "reference": true,
+         {"name": "macos-2d-eb", "label": "macOS, 2D EB", "os": "macos-latest", "mpi": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
-         {"name": "macos-3d", "label": "macOS, 3D", "os": "macos-latest", "mpi": true, "reference": true,
+         {"name": "macos-3d", "label": "macOS, 3D", "os": "macos-latest", "mpi": true,
           "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
-         {"name": "macos-3d-eb", "label": "macOS, 3D EB", "os": "macos-latest", "mpi": true, "reference": true,
+         {"name": "macos-3d-eb", "label": "macOS, 3D EB", "os": "macos-latest", "mpi": true,
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "hypre", "label": "gcc, 2D, hypre", "mpi": true,
           "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
