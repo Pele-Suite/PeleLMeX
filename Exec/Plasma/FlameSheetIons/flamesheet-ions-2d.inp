@@ -62,7 +62,6 @@ ef.phiV_lo_bc = Interior Dirichlet
 ef.phiV_hi_bc = Interior Dirichlet
 ef.phiV_polarity_lo = Neutral Cathode
 ef.phiV_polarity_hi = Neutral Anode
-ef.GMRES_rel_tol  = 1.0e-5
 ef.GMRES_abs_tol  = 1.0e-13
 ef.JFNK_lambda = 1.0e-7
 ef.JFNK_diffType = 1

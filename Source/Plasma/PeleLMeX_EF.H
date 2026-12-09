@@ -37,13 +37,17 @@ amrex::Real FnE_scale = 1.0;   // nE residual scale
 amrex::Real FphiV_scale = 1.0; // phiV residual scale
 
 // non-linear / linear solve
-int m_ef_maxNewtonIter = 5;
+int m_ef_maxNewtonIter = 15;
 int m_ef_PC_approx = 1;
 int m_ef_diffT_jfnk = 1;
 amrex::Real m_ABecCecOmega = 0.9;
 amrex::Real m_ef_lambda_jfnk = 1.0e-7;
-amrex::Real m_ef_newtonTol = std::pow(1.0e-13, 2.0 / 3.0);
-amrex::Real m_ef_GMRES_reltol = 1.0e-6;
+amrex::Real m_ef_newtonTol = 1.0e-10;
+// Newton line search: backtracking on the residual norm (ef.JFNK_lineSearch),
+// at most m_ef_maxBacktrack halvings of the step
+int m_ef_lineSearch = 1;
+int m_ef_maxBacktrack = 10;
+amrex::Real m_ef_GMRES_reltol = 1.0e-8;
 amrex::Real m_ef_GMRES_abstol = 1.0e-12;
 // amrex::GMRES restart length, number of restarts and verbosity (gmres.*)
 int m_ef_GMRES_restart_length = 10;

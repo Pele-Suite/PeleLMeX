@@ -1095,6 +1095,10 @@ PeleLM::readParameters()
   ppef.query("JFNK_maxNewton", m_ef_maxNewtonIter);
   ppef.query("JFNK_lambda", m_ef_lambda_jfnk);
   ppef.query("JFNK_diffType", m_ef_diffT_jfnk);
+  ppef.query("JFNK_lineSearch", m_ef_lineSearch);
+  ppef.query("JFNK_maxBacktrack", m_ef_maxBacktrack);
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    m_ef_maxBacktrack >= 0, "ef.JFNK_maxBacktrack must be >= 0");
   AMREX_ALWAYS_ASSERT(m_ef_diffT_jfnk == 1 || m_ef_diffT_jfnk == 2);
   ppef.query("GMRES_rel_tol", m_ef_GMRES_reltol);
   ppef.query("GMRES_abs_tol", m_ef_GMRES_abstol);

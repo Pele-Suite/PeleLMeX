@@ -1950,8 +1950,7 @@ public:
 
   // Masked dot product of the non-linear solve vectors (all components, cells
   // covered by a finer level excluded), and its square root
-  amrex::Real
-  nlSolveDot(
+  amrex::Real nlSolveDot(
     const amrex::Vector<const amrex::MultiFab*>& a_MF1,
     const amrex::Vector<const amrex::MultiFab*>& a_MF2) const;
   void nlSolveNorm(
@@ -1962,7 +1961,9 @@ public:
     const amrex::Real max_res,
     const amrex::Real norm_newtonDir);
 
-  void updateNLState(const amrex::Vector<amrex::MultiFab*>& a_update);
+  // nlState += a_alpha * a_update, then average down
+  void updateNLState(
+    const amrex::Vector<amrex::MultiFab*>& a_update, amrex::Real a_alpha = 1.0);
 
   void incrementElectronForcing(
     const int a_sstep, const std::unique_ptr<AdvanceAdvData>& advData);

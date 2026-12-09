@@ -906,15 +906,21 @@ With ``USE_PLASMA = TRUE``, the electron density and the electric potential are
 solved together, implicitly, by a Jacobian-free Newton-Krylov method: each Newton
 direction is found with AMReX's GMRES, preconditioned by multigrid solves of an
 electron drift-diffusion operator (AMReX's ``MLABecLapDrift``) and of a
-Poisson-like operator for the potential.
+Poisson-like operator for the potential.  The Newton update backtracks, halving
+the step until the residual norm decreases by the Armijo condition; when
+``ef.JFNK_maxNewton`` iterations do not reach ``ef.JFNK_newtonTol``, a warning
+with the final residual norms is printed and the time step goes on with the
+unconverged state.
 
 ::
 
-    ef.JFNK_newtonTol = 2.15e-9      # [OPT, DEF=1e-13^(2/3)] Newton tolerance on the scaled residual
-    ef.JFNK_maxNewton = 5            # [OPT, DEF=5] Maximum number of Newton iterations
+    ef.JFNK_newtonTol = 1.0e-10      # [OPT, DEF=1e-10] Newton tolerance on the scaled max-norm residual
+    ef.JFNK_maxNewton = 15           # [OPT, DEF=15] Maximum number of Newton iterations
+    ef.JFNK_lineSearch = 1           # [OPT, DEF=1] Backtracking line search on the Newton step (0 for full steps)
+    ef.JFNK_maxBacktrack = 10        # [OPT, DEF=10] Maximum number of step halvings per Newton iteration
     ef.JFNK_lambda = 1.0e-7          # [OPT, DEF=1e-7] Relative perturbation of the Jacobian-vector products
     ef.JFNK_diffType = 1             # [OPT, DEF=1] Jacobian-vector products by one-sided (1) or centered (2) differences
-    ef.GMRES_rel_tol = 1.0e-6        # [OPT, DEF=1e-6] GMRES relative tolerance
+    ef.GMRES_rel_tol = 1.0e-8        # [OPT, DEF=1e-8] GMRES relative tolerance; one-sided differences limit J v to about 1e-8, centered ones to about 1e-10
     ef.GMRES_abs_tol = 1.0e-12       # [OPT, DEF=1e-12] GMRES absolute tolerance
     ef.PC_approx = 1                 # [OPT, DEF=1] Inverse of the electron operator in the potential's block: identity (1) or inverse diagonal (2)
     ef.PC_damping = 0.9              # [OPT, DEF=0.9] Relaxation of the drift term in the electron operator's smoother

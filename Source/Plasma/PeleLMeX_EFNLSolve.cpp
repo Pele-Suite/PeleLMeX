@@ -290,15 +290,53 @@ PeleLM::implicitNonLinearSolve(
       nlSolveNorm(GetVecOfConstPtrs(newtonDir), newtonDir_Norm);
       // Print() << " newtonDir_Norm " << newtonDir_Norm << "\n";
 
-      // Linesearch & update state TODO
-      updateNLState(GetVecOfPtrs(newtonDir));
-      nlSolveNorm(GetVecOfConstPtrs(getNLstateVect()), nl_stateNorm);
+      // Update the state, backtracking from the full Newton step until the
+      // residual norm decreases enough (Armijo). The last state tried is
+      // kept, so the residual and the preconditioner always match it.
       update_scaling = 0;
       update_precond = 1;
-      nonLinearResidual(
-        dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
-        update_precond);
-      nlSolveNorm(GetVecOfConstPtrs(getNLresidVect()), nl_residNorm);
+      const amrex::Real residNorm0 = nl_residNorm;
+      amrex::Real alpha = 1.0;
+      amrex::Vector<amrex::MultiFab> stateSave;
+      if (m_ef_lineSearch != 0) {
+        stateSave.resize(finest_level + 1);
+        for (int lev = 0; lev <= finest_level; ++lev) {
+          const auto& st = m_leveldatanlsolve[lev]->nlState;
+          stateSave[lev].define(
+            st.boxArray(), st.DistributionMap(), st.nComp(), st.nGrowVect());
+          amrex::MultiFab::Copy(
+            stateSave[lev], st, 0, 0, st.nComp(), st.nGrowVect());
+        }
+      }
+      for (int nback = 0;; ++nback) {
+        updateNLState(GetVecOfPtrs(newtonDir), alpha);
+        nonLinearResidual(
+          dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
+          update_precond);
+        nlSolveNorm(GetVecOfConstPtrs(getNLresidVect()), nl_residNorm);
+        constexpr amrex::Real armijo = 1.0e-4;
+        const bool accept =
+          (m_ef_lineSearch == 0) ||
+          (std::isfinite(nl_residNorm) &&
+           nl_residNorm <= (1.0 - armijo * alpha) * residNorm0);
+        if (accept || nback >= m_ef_maxBacktrack) {
+          if (
+            (ef_verbose != 0) && (m_ef_lineSearch != 0) &&
+            (alpha < 1.0 || !accept)) {
+            amrex::Print() << " Newton step length " << alpha << " after "
+                           << nback << " backtracks"
+                           << (accept ? "" : " (residual not reduced)") << "\n";
+          }
+          break;
+        }
+        for (int lev = 0; lev <= finest_level; ++lev) {
+          auto& st = m_leveldatanlsolve[lev]->nlState;
+          amrex::MultiFab::Copy(
+            st, stateSave[lev], 0, 0, st.nComp(), st.nGrowVect());
+        }
+        alpha *= 0.5;
+      }
+      nlSolveNorm(GetVecOfConstPtrs(getNLstateVect()), nl_stateNorm);
       getNLResidScaling(scaledResnE, scaledResphiV);
       max_nlres = amrex::max<amrex::Real>(scaledResnE, scaledResphiV);
       // WriteDebugPlotFile(GetVecOfConstPtrs(getNLstateVect()),"NLState_"+std::to_string(NK_ite));
@@ -377,7 +415,8 @@ PeleLM::testExitNewton(
 }
 
 void
-PeleLM::updateNLState(const amrex::Vector<amrex::MultiFab*>& a_update)
+PeleLM::updateNLState(
+  const amrex::Vector<amrex::MultiFab*>& a_update, amrex::Real a_alpha)
 {
   // AverageDown the newton direction
   /*
@@ -395,7 +434,8 @@ PeleLM::updateNLState(const amrex::Vector<amrex::MultiFab*>& a_update)
   */
   for (int lev = 0; lev <= finest_level; ++lev) {
     auto ldataNLs_p = getLevelDataNLSolvePtr(lev); // NL data
-    ldataNLs_p->nlState.plus(*a_update[lev], 0, 2, 0);
+    amrex::MultiFab::Saxpy(
+      ldataNLs_p->nlState, a_alpha, *a_update[lev], 0, 0, 2, 0);
   }
 
   // AverageDown the new state
