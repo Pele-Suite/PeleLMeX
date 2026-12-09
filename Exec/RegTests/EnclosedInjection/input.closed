@@ -15,8 +15,6 @@ peleLM.hi_bc = NoSlipWallAdiab NoSlipWallAdiab NoSlipWallAdiab
 amr.n_cell          = 32 32 32      # Level 0 number of cells in each direction   
 amr.v               = 1                # AMR verbose
 amr.max_level       = 0                # maximum level number allowed
-amr.ref_ratio       = 2 2 2 2          # refinement ratio
-amr.regrid_int      = 1                # how often to regrid
 amr.n_error_buf     = 2 2 2 2          # number of buffer cells in error est
 amr.grid_eff        = 0.7              # what constitutes an efficient grid
 amr.blocking_factor = 4               # block factor in grid generation (min box size)
@@ -33,14 +31,9 @@ prob.jet_rad = 0.1
 #-------------------------PeleLM CONTROL----------------------------
 peleLM.v = 3
 peleLM.incompressible = 0
-peleLM.rho = 1.17
-peleLM.mu = 0.0
 peleLM.gravity = 0.0 0.0 0.0
 # Diffusion
 peleLM.use_wbar = 1
-deltaT_verbose = 1
-deltaT_iterMax = 10
-deltaT_tol = 1e-8
 # Advance
 peleLM.sdc_iterMax = 1
 peleLM.floor_species = 0
@@ -56,7 +49,6 @@ peleLM.do_mass_balance = 1
 peleLM.closed_chamber = 1
 peleLM.debug_divu_mismatch = 1
 
-godunov.use_ppm = 0
 
 amr.plot_int = -1
 amr.max_step = 5
@@ -67,8 +59,6 @@ amr.stop_time = 0.05
 amr.cfl = 0.7
 amr.derive_plot_vars = avg_pressure mag_vort mass_fractions
 
-cvode.solve_type = dense               # CVODE Linear solve type (for Newton direction) 
-ode.analytical_jacobian = 0            # Provide analytical jacobian (from Fuego) 
 
 #--------------------REFINEMENT CONTROL------------------------
 #amr.refinement_indicators = temp

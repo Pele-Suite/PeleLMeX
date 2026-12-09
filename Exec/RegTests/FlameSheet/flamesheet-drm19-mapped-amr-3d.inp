@@ -32,7 +32,7 @@
 #     rho/rhoY/rhoH gradients in the domain.
 #
 # How to read the result (open domain => total mass is NOT constant,
-# so test_masscons.py does NOT apply):
+# so a closed-domain mass check does NOT apply):
 #   peleLM.do_mass_balance writes temporals/tempMass with columns
 #     step  time  mass  dmdt  massFluxBal  balance
 #   The discrete conservation residual is the 'balance' column
