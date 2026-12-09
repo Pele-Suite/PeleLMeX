@@ -170,6 +170,10 @@ public:
   int m_mg_max_fmg_iter = 0;
   int m_mg_max_coarsening_level = 100;
   int m_mg_maxorder = 4;
+  // Bound-preserving coarse/fine limiter on the multi-component (species,
+  // auxiliary scalar) operators: AMReX MLCellLinOp::setCFLimiter
+  int m_cf_limit = 0;
+  int m_cf_limit_max_outer = 10;
 
   int m_num_pre_smooth = 2;
   int m_num_post_smooth = 2;

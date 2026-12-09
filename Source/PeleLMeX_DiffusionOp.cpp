@@ -163,6 +163,15 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
 #endif
   m_scal_solve_op->setMaxOrder(m_mg_maxorder);
 
+  // Multi-component operators carry bounded fields (species mass fractions,
+  // auxiliary scalars): optionally keep the coarse/fine ghost values between
+  // the coarse value and the first fine value, which prevents the high-order
+  // coarse/fine stencil from driving them negative.
+  if (m_cf_limit != 0 && m_ncomp > 1) {
+    m_scal_apply_op->setCFLimiter(true, m_cf_limit_max_outer);
+    m_scal_solve_op->setCFLimiter(true, m_cf_limit_max_outer);
+  }
+
   // Gradient op. : scalar/coefficient already preset
 #ifdef AMREX_USE_EB
   m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
@@ -1626,6 +1635,12 @@ DiffusionOp::readParameters()
   pp.query("hypre_namespace", m_hypre_namespace);
   pp.query("mg_max_coarsening_level", m_mg_max_coarsening_level);
   pp.query("max_order", m_mg_maxorder);
+  pp.query("cf_limit", m_cf_limit);
+  pp.query("cf_limit_max_outer", m_cf_limit_max_outer);
+#ifdef AMREX_USE_EB
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    m_cf_limit == 0, "diffusion.cf_limit is not supported with EB");
+#endif
   pp.query("use_gmres", m_use_gmres);
   pp.query("use_mlhypre", m_use_mlhypre);
   pp.query("mlhypre_prefix", m_mlhypre_prefix);
@@ -1648,6 +1663,11 @@ DiffusionOp::readParameters()
   AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     !(m_use_mlhypre && m_use_gmres),
     "diffusion.use_mlhypre and diffusion.use_gmres are exclusive");
+  // HypreMLABecLap solves without MLMG, so its fluxes would not match the
+  // limited MLMG operators
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    !(m_use_mlhypre && m_cf_limit != 0),
+    "diffusion.cf_limit is not supported with diffusion.use_mlhypre");
   if (m_use_mlhypre && m_mg_maxorder > 3) {
     // HypreMLABecLap uses order-3 boundary stencils; the MLMG operators
     // used for the fluxes and the deltaT residuals must match
