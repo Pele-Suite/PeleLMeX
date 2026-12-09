@@ -446,8 +446,10 @@ where :math:`\mathbf{u}_{\text{target}}` is the prescribed inflow profile from
 ``bcnormal`` and :math:`\langle \cdot \rangle` denotes a running average over
 samples taken at every timestep. The mean-flow profile must still be set by
 the user through the standard ``Inflow`` boundary condition; this feature only
-supplies the bracketed fluctuation. The running mean is preserved in
-checkpoints and restored across restarts.
+supplies the bracketed fluctuation. The running mean, and the fluctuation the
+next step injects, are preserved in checkpoints and restored across restarts,
+so that a restarted run continues as the unbroken run would (a checkpoint from
+before the fluctuation was saved restarts with none for the first step).
 
 Alternatively, ``peleLM.recycling_mode = full`` injects the entire sampled
 velocity, :math:`\mathbf{u}_{\text{inlet}}(t) = \gamma(t)\,
