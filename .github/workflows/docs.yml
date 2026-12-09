@@ -17,46 +17,16 @@ permissions:
   contents: read
 
 jobs:
+  # PelePhysics' docs workflow, shared with PelePhysics and PeleC: Sphinx
+  # with -W (warnings fail the build, annotated on the .rst files), and on
+  # a development push the site goes to GitHub Pages (Settings > Pages >
+  # Source: GitHub Actions). Docs/CMakeLists.txt builds the site in html/.
+  # The ref is the PelePhysics submodule's commit: bump the two together.
   Docs:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-      - name: Dependencies
-        run: |
-          pip install sphinx sphinx_rtd_theme
-      - name: Configure
-        run: cmake -B${{runner.workspace}}/build-docs ${{github.workspace}}/Docs
-      # Annotates Sphinx's warnings on the .rst files.
-      - uses: ammaraskar/sphinx-problem-matcher@1f74d6599f4a5e89a20d3c99aab4e6a70f7bda0f # v1.1
-      # Sphinx runs with -W, so warnings fail the build.
-      - name: Build
-        run: cmake --build ${{runner.workspace}}/build-docs
-      - name: Upload the site
-        if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !github.event.repository.fork
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: ${{runner.workspace}}/build-docs/html
-
-  # GitHub Pages publishes the uploaded site directly (Settings > Pages >
-  # Source: GitHub Actions), with no gh-pages branch or repo write token.
-  Deploy:
-    needs: Docs
-    if: github.event_name == 'push' && github.ref == 'refs/heads/development' && !github.event.repository.fork
-    runs-on: ubuntu-latest
     permissions:
+      contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{steps.deploy.outputs.page_url}}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - name: Deploy
-        id: deploy
-        uses: actions/deploy-pages@v5
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-docs.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    with:
+      site: html
