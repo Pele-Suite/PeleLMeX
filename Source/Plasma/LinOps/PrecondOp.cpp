@@ -318,4 +318,23 @@ PrecondOp::readParameters()
       "ef.precond.diff_bottom_solver: the electron drift-diffusion operator "
       "is not symmetric and takes smoother or bicgstab only");
   }
+
+  // Left-preconditioned GMRES (not flexible) needs a fixed linear
+  // preconditioner. A fixed number of MLMG cycles from a zero guess is one
+  // only if the bottom solve is linear too: the smoother, by default here,
+  // not a Krylov solver. Without fixedIter, MLMG solves to rtol, close
+  // enough to the operator's inverse.
+  if ((m_pelelm->m_ef_GMRES_left_precond != 0) && (m_fixed_mg_it > 0)) {
+    for (auto* bs : {&m_diff_bottom_solver, &m_Stilda_bottom_solver}) {
+      if (bs->empty()) {
+        *bs = "smoother";
+      } else if (*bs != "smoother") {
+        amrex::Print()
+          << "WARNING: ef.precond bottom solver '" << *bs
+          << "' with ef.precond.fixedIter makes the preconditioner nonlinear, "
+             "which left-preconditioned GMRES does not allow; use the "
+             "smoother or gmres.left_precond = 0 (flexible GMRES)\n";
+      }
+    }
+  }
 }

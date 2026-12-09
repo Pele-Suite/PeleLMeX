@@ -206,8 +206,10 @@ PeleLM::implicitNonLinearSolve(
   gmres.setMaxIters(
     m_ef_GMRES_restart_length * amrex::max(1, m_ef_GMRES_max_restart));
   gmres.setVerbose(m_ef_GMRES_verbose);
-  // The MLMG solves of applyPrecond are not a fixed linear operator unless
-  // ef.precond.fixedIter is set: right preconditioning needs flexible GMRES
+  // Left preconditioning needs applyPrecond to be a fixed linear operator:
+  // MLMG solved to rtol, or a fixed number of cycles with the smoother as the
+  // bottom solver (PrecondOp sees to it). Right preconditioning uses flexible
+  // GMRES, which takes any preconditioner.
   gmres.setFlexible(m_ef_GMRES_left_precond == 0);
   int GMRES_tot_count = 0;
 

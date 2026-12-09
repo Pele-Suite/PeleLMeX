@@ -934,7 +934,7 @@ unconverged state.
     ef.precond.drift_verbose = 0     # [OPT, DEF=0] Verbosity of the drift operator's MLMG (applied, not solved)
     ef.precond.Stilda_verbose = 0    # [OPT, DEF=0] Verbosity of the potential operator's MLMG
     ef.precond.bottom_verbose = 0    # [OPT, DEF=0] Bottom solver verbosity, both solves
-    ef.precond.fixedIter = -1        # [OPT, DEF=-1] If > 0, a fixed number of MLMG iterations, both solves
+    ef.precond.fixedIter = -1        # [OPT, DEF=-1] If > 0, a fixed number of MLMG iterations, both solves; with gmres.left_precond = 1 the bottom solvers then default to the smoother
     ef.precond.rtol = 1.0e-11        # [OPT, DEF=1e-11] MLMG relative tolerance, both solves
     ef.precond.atol = 1.0e-14        # [OPT, DEF=1e-14] MLMG absolute tolerance, both solves
     ef.precond.max_iter = 200        # [OPT, DEF=200] MLMG maximum iterations, both solves
@@ -952,7 +952,11 @@ unconverged state.
 
 The potential operator's bottom solver is ``smoother``, ``bicgstab``, ``cg``,
 ``bicgcg``, ``cgbicg``, ``hypre``, ``petsc`` or ``algmg``.  The electron operator
-is not symmetric, so it takes ``smoother`` or ``bicgstab`` only.
+is not symmetric, so it takes ``smoother`` or ``bicgstab`` only.  Left-preconditioned
+GMRES (``gmres.left_precond = 1``) assumes the preconditioner is a fixed linear
+operator: with ``ef.precond.fixedIter``, a Krylov bottom solver breaks that (a
+warning says so), and the bottom solvers default to the smoother.  Flexible GMRES
+(``gmres.left_precond = 0``) takes any preconditioner.
 AMReX's ``MLABecLapDrift`` does not allow a drift entering the domain through a
 Neumann face, such as an ``Outflow``: where the electrons drift back in through
 one, the preconditioner leaves that inflow out.  The Newton residual keeps it, so
