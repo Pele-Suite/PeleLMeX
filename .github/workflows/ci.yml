@@ -69,9 +69,8 @@ jobs:
   #   with line tables only, -g1: full debug info made the largest caches);
   #   the Release ones compare their plot files with development's build
   #   (except on development itself);
-  # - macOS (AppleClang, arm64): 2D and 3D with EB, which build what the
-  #   rest do and the EB code, in Release, without that comparison (an
-  #   account runs at most 5 macOS jobs at once, and they start slower);
+  # - macOS: the same in Release, without that comparison (macOS runners are
+  #   scarcer and time out more);
   # - hypre: AMReX's composite (all AMR levels) hypre/AlgMG solvers, with
   #   and without EB, running the tests that need them (-R composite).
   #   .github/scripts/install_hypre.sh builds hypre (AMReX's CI version)
@@ -106,8 +105,12 @@ jobs:
          {"name": "3d-eb-debug", "label": "gcc, 3D EB, Debug", "mpi": true, "free_disk": true,
           "build_type": "Debug", "ctest_args": "-LE no-ci",
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
+         {"name": "macos-2d", "label": "macOS, 2D", "os": "macos-latest", "mpi": true,
+          "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
          {"name": "macos-2d-eb", "label": "macOS, 2D EB", "os": "macos-latest", "mpi": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "macos-3d", "label": "macOS, 3D", "os": "macos-latest", "mpi": true,
+          "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
          {"name": "macos-3d-eb", "label": "macOS, 3D EB", "os": "macos-latest", "mpi": true,
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "hypre", "label": "gcc, 2D, hypre", "mpi": true,
