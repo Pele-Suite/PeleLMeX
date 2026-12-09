@@ -1701,7 +1701,7 @@ DiffusionOp::readParameters()
   // HypreMLABecLap solves without MLMG, so its fluxes would not match the
   // limited MLMG operators
   AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-    !(m_use_mlhypre && m_cf_limit != 0),
+    !m_use_mlhypre || m_cf_limit == 0,
     "diffusion.cf_limit is not supported with diffusion.use_mlhypre");
   if (m_use_mlhypre && m_mg_maxorder > 3) {
     // HypreMLABecLap uses order-3 boundary stencils; the MLMG operators
