@@ -4,6 +4,8 @@
 #include <AMReX_String.H>
 #include <AMReX_VisMF.H>
 #include <AMReX_GMRES_MLMG.H>
+#include <type_traits>
+#include <utility>
 #ifdef AMREX_USE_HYPRE
 #include <AMReX_HypreMLABecLap.H>
 #endif
@@ -14,6 +16,34 @@
 #endif
 
 namespace {
+// MLCellLinOp::setCFLimiter (bound-preserving coarse/fine ghost values) is
+// recent in AMReX: detect it so that PeleLMeX still builds against an AMReX
+// without it.  Returns false if the operator does not provide it.
+template <typename Op, typename = void>
+struct HasCFLimiter : std::false_type
+{
+};
+template <typename Op>
+struct HasCFLimiter<
+  Op,
+  std::void_t<decltype(std::declval<Op&>().setCFLimiter(true, 1))>>
+  : std::true_type
+{
+};
+
+template <typename Op>
+bool
+enableCFLimiter(Op& a_op, int a_max_outer)
+{
+  if constexpr (HasCFLimiter<Op>::value) {
+    a_op.setCFLimiter(true, a_max_outer);
+    return true;
+  } else {
+    amrex::ignore_unused(a_op, a_max_outer);
+    return false;
+  }
+}
+
 // Map an input bottom_solver name onto MLMG's BottomSolver; aborts on an
 // unknown name so that typos are not silently ignored.
 amrex::MLMG::BottomSolver
@@ -168,8 +198,13 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
   // the coarse value and the first fine value, which prevents the high-order
   // coarse/fine stencil from driving them negative.
   if (m_cf_limit != 0 && m_ncomp > 1) {
-    m_scal_apply_op->setCFLimiter(true, m_cf_limit_max_outer);
-    m_scal_solve_op->setCFLimiter(true, m_cf_limit_max_outer);
+    const bool ok = enableCFLimiter(*m_scal_apply_op, m_cf_limit_max_outer) &&
+                    enableCFLimiter(*m_scal_solve_op, m_cf_limit_max_outer);
+    if (!ok) {
+      amrex::Abort(
+        "diffusion.cf_limit requires an AMReX with "
+        "MLCellLinOp::setCFLimiter");
+    }
   }
 
   // Gradient op. : scalar/coefficient already preset
