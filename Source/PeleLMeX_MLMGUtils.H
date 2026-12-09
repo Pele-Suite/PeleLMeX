@@ -62,7 +62,8 @@ isMatrixBottomSolver(amrex::MLMG::BottomSolver bs)
   return bs == BS::hypre || bs == BS::petsc || bs == BS::algmg;
 }
 
-// Apply the user-selected bottom solver; an empty name keeps the default
+// Apply the user-selected bottom solver (an empty name keeps the default)
+// and bottom relative tolerance (one <= 0 keeps the default)
 inline void
 setBottomSolver(
   amrex::MLMG& mlmg,
@@ -71,10 +72,9 @@ setBottomSolver(
   const std::string& hypre_namespace,
   const amrex::Real bottom_rtol)
 {
-  if (name.empty()) {
-    return;
+  if (!name.empty()) {
+    mlmg.setBottomSolver(parseBottomSolver(name, prefix));
   }
-  mlmg.setBottomSolver(parseBottomSolver(name, prefix));
 #ifdef AMREX_USE_HYPRE
   if (mlmg.getBottomSolver() == amrex::MLMG::BottomSolver::hypre) {
     mlmg.setHypreOptionsNamespace(hypre_namespace);

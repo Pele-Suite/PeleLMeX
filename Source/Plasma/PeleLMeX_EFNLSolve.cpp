@@ -203,7 +203,8 @@ PeleLM::implicitNonLinearSolve(
   amrex::GMRES<EFVec, EFKrylovOp> gmres;
   gmres.define(krylovOp);
   gmres.setRestartLength(m_ef_GMRES_restart_length);
-  gmres.setMaxIters(m_ef_GMRES_restart_length * m_ef_GMRES_max_restart);
+  gmres.setMaxIters(
+    m_ef_GMRES_restart_length * amrex::max(1, m_ef_GMRES_max_restart));
   gmres.setVerbose(m_ef_GMRES_verbose);
   // The MLMG solves of applyPrecond are not a fixed linear operator unless
   // ef.precond.fixedIter is set: right preconditioning needs flexible GMRES
@@ -291,12 +292,15 @@ PeleLM::implicitNonLinearSolve(
       // Print() << " newtonDir_Norm " << newtonDir_Norm << "\n";
 
       // Update the state, backtracking from the full Newton step until the
-      // residual norm decreases enough (Armijo). The last state tried is
-      // kept, so the residual and the preconditioner always match it.
+      // residual norm decreases enough (Armijo). An accepted state is the
+      // last one tried, so the residual and the preconditioner match it. If
+      // no step is accepted, the state from before the step is restored and
+      // Newton stops: the same state would give the same failing direction.
       update_scaling = 0;
       update_precond = 1;
       const amrex::Real residNorm0 = nl_residNorm;
       amrex::Real alpha = 1.0;
+      bool lineSearchFailed = false;
       amrex::Vector<amrex::MultiFab> stateSave;
       if (m_ef_lineSearch != 0) {
         stateSave.resize(finest_level + 1);
@@ -319,13 +323,10 @@ PeleLM::implicitNonLinearSolve(
           (m_ef_lineSearch == 0) ||
           (std::isfinite(nl_residNorm) &&
            nl_residNorm <= (1.0 - armijo * alpha) * residNorm0);
-        if (accept || nback >= m_ef_maxBacktrack) {
-          if (
-            (ef_verbose != 0) && (m_ef_lineSearch != 0) &&
-            (alpha < 1.0 || !accept)) {
+        if (accept) {
+          if ((ef_verbose != 0) && (alpha < 1.0)) {
             amrex::Print() << " Newton step length " << alpha << " after "
-                           << nback << " backtracks"
-                           << (accept ? "" : " (residual not reduced)") << "\n";
+                           << nback << " backtracks\n";
           }
           break;
         }
@@ -333,6 +334,16 @@ PeleLM::implicitNonLinearSolve(
           auto& st = m_leveldatanlsolve[lev]->nlState;
           amrex::MultiFab::Copy(
             st, stateSave[lev], 0, 0, st.nComp(), st.nGrowVect());
+        }
+        if (nback >= m_ef_maxBacktrack) {
+          // Back to the state from before the step, with its residual and
+          // preconditioner
+          lineSearchFailed = true;
+          nonLinearResidual(
+            dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
+            update_precond);
+          nlSolveNorm(GetVecOfConstPtrs(getNLresidVect()), nl_residNorm);
+          break;
         }
         alpha *= 0.5;
       }
@@ -344,6 +355,17 @@ PeleLM::implicitNonLinearSolve(
 
       // Exit condition
       exit_newton = testExitNewton(NK_ite, max_nlres, newtonDir_Norm);
+      if (lineSearchFailed && (exit_newton == 0)) {
+        exit_newton = 1;
+        amrex::Print()
+          << " WARNING: Newton line search found no step that "
+             "reduces the residual after "
+          << m_ef_maxBacktrack
+          << " backtracks; Newton stops without convergence !!! \n";
+        amrex::Print() << " Final Newton L2**2 res norm : "
+                       << 0.5 * nl_residNorm * nl_residNorm << "\n";
+        amrex::Print() << " Final Newton Linf res norm : " << max_nlres << "\n";
+      }
     }
     NK_tot_count += NK_ite;
 

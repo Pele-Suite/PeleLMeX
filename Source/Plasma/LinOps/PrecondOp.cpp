@@ -206,7 +206,12 @@ PrecondOp::setDiffOpCCoeff(
 void
 PrecondOp::getDiffOpDiagonal(int lev, amrex::MultiFab& a_diffOpDiag)
 {
-  // normalize divides by the diagonal of the operator
+  // normalize divides by the diagonal of the operator. The coefficients have
+  // just been set: update() applies the RZ metric to a and b (the drift's is
+  // applied by setDriftCoeffs) and averages them down, as a solve would first
+  if (m_diff->needsUpdate()) {
+    m_diff->update();
+  }
   a_diffOpDiag.setVal(1.0);
   m_diff->normalize(lev, 0, a_diffOpDiag);
   a_diffOpDiag.invert(1.0, 0);
@@ -302,12 +307,15 @@ PrecondOp::readParameters()
   pp.query("hypre_namespace", m_hypre_namespace);
   pp.query_enum_case_insensitive("Stilda_multigrid_type", m_Stilda_mg_type);
 
-  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-    m_diff_bottom_solver.empty() ||
-      !MLMGUtils::isMatrixBottomSolver(
-        MLMGUtils::parseBottomSolver(
-          m_diff_bottom_solver, "ef.precond.diff_bottom_solver")),
-    "ef.precond.diff_bottom_solver: the electron drift-diffusion operator "
-    "takes iterative bottom solvers only (smoother, bicgstab, cg, bicgcg or "
-    "cgbicg)");
+  // The electron drift-diffusion operator is not symmetric: CG-based bottom
+  // solvers do not apply, and the matrix ones do not take the drift
+  if (!m_diff_bottom_solver.empty()) {
+    const auto bs = MLMGUtils::parseBottomSolver(
+      m_diff_bottom_solver, "ef.precond.diff_bottom_solver");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+      bs == amrex::MLMG::BottomSolver::smoother ||
+        bs == amrex::MLMG::BottomSolver::bicgstab,
+      "ef.precond.diff_bottom_solver: the electron drift-diffusion operator "
+      "is not symmetric and takes smoother or bicgstab only");
+  }
 }

@@ -1108,8 +1108,9 @@ PeleLM::readParameters()
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
       m_ef_GMRES_restart_length > 0, "gmres.krylovBasis_size must be positive");
     ppgmres.query("max_restart", m_ef_GMRES_max_restart);
+    // The number of GMRES cycles, as MLGMRES counted it: 0 runs one cycle
     AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-      m_ef_GMRES_max_restart > 0, "gmres.max_restart must be positive");
+      m_ef_GMRES_max_restart >= 0, "gmres.max_restart must be >= 0");
     ppgmres.query("verbose", m_ef_GMRES_verbose);
     ppgmres.query("left_precond", m_ef_GMRES_left_precond);
   }

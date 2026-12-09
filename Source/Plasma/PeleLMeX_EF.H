@@ -49,9 +49,10 @@ int m_ef_lineSearch = 1;
 int m_ef_maxBacktrack = 10;
 amrex::Real m_ef_GMRES_reltol = 1.0e-8;
 amrex::Real m_ef_GMRES_abstol = 1.0e-12;
-// amrex::GMRES restart length, number of restarts and verbosity (gmres.*)
-int m_ef_GMRES_restart_length = 10;
-int m_ef_GMRES_max_restart = 1;
+// amrex::GMRES restart length, number of cycles and verbosity (gmres.*)
+int m_ef_GMRES_restart_length = 30;
+// Number of GMRES cycles of m_ef_GMRES_restart_length iterations (0 runs one)
+int m_ef_GMRES_max_restart = 2;
 int m_ef_GMRES_verbose = 0;
 // Precondition on the left (1, the default) or the right (0)
 int m_ef_GMRES_left_precond = 1;
