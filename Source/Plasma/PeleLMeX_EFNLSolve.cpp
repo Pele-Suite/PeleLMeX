@@ -1419,6 +1419,9 @@ PeleLM::nlSolveDot(
   const amrex::Vector<const amrex::MultiFab*>& a_MF2) const
 {
   // TODO : not weighted by cell size, should it ?
+  if (a_MF1.empty()) {
+    return 0.0;
+  }
   const int nComp = a_MF1[0]->nComp();
   const int nlev = static_cast<int>(a_MF1.size());
   constexpr bool local = true;
