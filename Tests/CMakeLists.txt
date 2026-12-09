@@ -3,6 +3,7 @@
 #=============================================================================
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/CTestCustom.cmake ${CMAKE_BINARY_DIR}/CTestCustom.cmake)
+include(${CMAKE_SOURCE_DIR}/Submodules/PelePhysics/Support/testing/PeleTesting.cmake)
 
 if(PELE_ENABLE_FCOMPARE_FOR_TESTS)
   if("${PELE_REFERENCE_GOLDS_DIRECTORY}" STREQUAL "")
@@ -86,11 +87,10 @@ macro(setup_test)
     if(PELE_ENABLE_FCOMPARE_FOR_TESTS OR PELE_SAVE_GOLDS)
       set(RUNTIME_OPTIONS "${RUNTIME_OPTIONS} amr.plot_file=plt amr.plot_int=10")
     endif()
-    if(PELE_ENABLE_FPE_TRAP_FOR_TESTS AND (NOT APPLE))
-      set(RUNTIME_OPTIONS "${RUNTIME_OPTIONS} amrex.signal_handling=1 amrex.fpe_trap_invalid=1 amrex.fpe_trap_zero=1 amrex.fpe_trap_overflow=1")
-    else()
-      set(RUNTIME_OPTIONS "${RUNTIME_OPTIONS} amrex.signal_handling=0")
-    endif()
+    # FPE traps when AMReX is built for them (AMReX_TESTING)
+    pele_fpe_options(fpe)
+    list(JOIN fpe " " fpe)
+    set(RUNTIME_OPTIONS "${RUNTIME_OPTIONS} ${fpe}")
     if(PELE_ENABLE_MPI)
       if(PELE_ENABLE_CUDA)
         set(PELE_NP 2) # 1 rank per GPU on Eagle
