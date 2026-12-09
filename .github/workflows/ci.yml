@@ -194,6 +194,7 @@ jobs:
           -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
           -DPELE_DIM:STRING=${{matrix.dim}} \
           -DPELE_ENABLE_MPI:BOOL=ON \
+          -DAMReX_TESTING:BOOL=ON \
           -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
           -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
           -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=OFF \
@@ -239,6 +240,7 @@ jobs:
           -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
           -DPELE_DIM:STRING=${{matrix.dim}} \
           -DPELE_ENABLE_MPI:BOOL=ON \
+          -DAMReX_TESTING:BOOL=ON \
           -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
           -DPELE_ENABLE_FCOMPARE:BOOL=ON \
           -DPELE_ENABLE_FCOMPARE_FOR_TESTS:BOOL=ON \
@@ -337,6 +339,7 @@ jobs:
           -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON \
           -DPELE_DIM:STRING=2 \
           -DPELE_ENABLE_MPI:BOOL=ON \
+          -DAMReX_TESTING:BOOL=ON \
           -DMPIEXEC_PREFLAGS:STRING=--oversubscribe \
           -DPELE_ENABLE_HYPRE:BOOL=ON \
           -DPELE_ENABLE_EB:BOOL=${{matrix.use_eb}} \
