@@ -1130,12 +1130,16 @@ PeleLM::setUpPrecond(
       (m_ef_PC_approx == 2) ? diagDiffOp[lev].arrays() : nEKe.arrays();
     const int do_Schur = (m_ef_PC_approx == 2) ? 1 : 0;
 
+    // nE clipped at 0: a negative Newton iterate would make the Stilda
+    // coefficient (scalLap + dt/2 nE Ke, or its Schur form) negative and the
+    // operator indefinite, and its MLMG solve diverge. Preconditioner only.
     amrex::ParallelFor(
       nEKe, nEKe.nGrowVect(),
       [neke_ma, kappaE_ma,
        ne_arr_ma] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
         neke_ma[box_no](i, j, k) =
-          kappaE_ma[box_no](i, j, k) * ne_arr_ma[box_no](i, j, k);
+          kappaE_ma[box_no](i, j, k) *
+          amrex::max(ne_arr_ma[box_no](i, j, k), amrex::Real(0.0));
       });
     amrex::Gpu::streamSynchronize();
     if (do_Schur == 1) {
