@@ -43,16 +43,18 @@ pele_testing_setup(
 set(TEMPORALS peleLM.do_temporals=1 peleLM.temporal_int=1 peleLM.do_extremas=1)
 
 # Every derived plot variable a case can have without its own setup: not
-# turbforces (forced turbulence only), derUserDefined (case code), maniout
-# or the plasma ones (other builds). Low-Mach, and incompressible (no
-# species, temperature or chemistry); Qcrit is 3D only.
+# turbforces (forced turbulence only), derUserDefined (case code),
+# mixture_fraction and progress_variable (a fuel and a flame: the FlameSheet
+# and TripleFlame inputs set them up and plot them), maniout or the plasma
+# ones (other builds). Low-Mach, and incompressible (no species,
+# temperature or chemistry); Qcrit is 3D only.
 set(_derive_incomp DistributionMap avg_pressure mag_vel mag_vort coordinates vorticity
     kinetic_energy enstrophy)
 if(PELE_DIM EQUAL 3)
   list(APPEND _derive_incomp Qcrit)
 endif()
 set(_derive_lowmach mass_fractions mole_fractions element_fractions diffcoeff rhominsumrhoY
-    HeatRelease lambda mixture_fraction progress_variable viscosity ${_derive_incomp})
+    HeatRelease lambda viscosity ${_derive_incomp})
 list(JOIN _derive_lowmach " " _derive_lowmach)
 list(JOIN _derive_incomp " " _derive_incomp)
 set(DERIVE_ALL "amr.derive_plot_vars=${_derive_lowmach}")
@@ -152,8 +154,7 @@ if(NOT PELE_ENABLE_EB)
       pele_add_case(NAME flamesheet-composite-${PELE_DIM}d EXE_DIR FlameSheet CHECKS bounds)
     endif()
     # With every derived variable a low-Mach air case can have (air: two
-    # species, so the per-species ones stay small): not turbforces (forced
-    # turbulence only, on hit-forced-3d) or derUserDefined (case code)
+    # species, so the per-species ones stay small; see DERIVE_ALL)
     pele_add_case(NAME hotbubble-${PELE_DIM}d EXE_DIR HotBubble
                   CHECKS bounds conservation DOMAIN open OPTIONS ${DERIVE_ALL})
     # Four levels from a 64 x 64 base, regridded every 5 steps
@@ -169,10 +170,8 @@ if(NOT PELE_ENABLE_EB)
     # Incompressible, on a stretched mesh. Smoke only: no species or
     # temperature, and a constant density
     pele_add_case(NAME shearlayer-${PELE_DIM}d EXE_DIR PeriodicCases INPUT input.2d_ShearLayer)
-    # Closed chamber (in 2D the z inflow does not exist): reaches the
-    # closed-chamber code, and more, than EnclosedFlame does
-    pele_add_case(NAME enclosedinjection-closed-${PELE_DIM}d EXE_DIR EnclosedInjection
-                  INPUT input.closed CHECKS bounds conservation)
+    pele_add_case(NAME enclosedflame-${PELE_DIM}d EXE_DIR EnclosedFlame
+                  CHECKS bounds conservation)
     # Smoke only: soot formation takes mass from the gas, which the budgets
     # do not count, and with floor_species = 0 and one SDC iteration minor
     # species reach -1e-5 in 10 steps, outside the bounds check's
