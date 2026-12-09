@@ -33,8 +33,9 @@ beyond "does it run":
    our local check).
 3. **`basic` ≈ `restart` (checkpoint round-trip).** The two-phase
    restart variant continues from `chk00005` and reaches `plt00010`
-   matching the single-shot `basic` run to within plotfile I/O roundoff
-   (~1e-7 relative).
+   matching the single-shot `basic` run exactly (`fcompare` agrees): the
+   checkpoint carries the running mean and the fluctuation the next step
+   injects.
 
 ## Running
 

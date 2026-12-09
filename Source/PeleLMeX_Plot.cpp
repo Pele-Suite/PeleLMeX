@@ -890,7 +890,9 @@ PeleLM::WriteCheckPointFile()
     }
 
     // Per-level recycling-plane running mean (only when active and seeded;
-    // fluctuations mode only, matching the header block in WriteHeader).
+    // fluctuations mode only, matching the header block in WriteHeader), and
+    // the fluctuation the next step injects: it was computed from the
+    // running mean before its last update, so the restart cannot rebuild it.
     if (
       (m_use_inlet_from_plane != 0) &&
       (m_recycling_mode == RecyclingMode::Fluctuations) &&
@@ -901,6 +903,10 @@ PeleLM::WriteCheckPointFile()
         *m_inlet_recycling.mean_src[lev],
         amrex::MultiFabFileFullPrefix(
           lev, checkpointname, level_prefix, "recycle_mean"));
+      amrex::VisMF::Write(
+        *m_inlet_recycling.fluct_src[lev],
+        amrex::MultiFabFileFullPrefix(
+          lev, checkpointname, level_prefix, "recycle_fluct"));
     }
   }
 #ifdef PELE_USE_SPRAY
@@ -1167,6 +1173,7 @@ PeleLM::ReadCheckPointFile()
     (m_recycling_mode == RecyclingMode::Fluctuations);
   if (have_recycling_chk && recycling_fluct_active) {
     buildRecyclingPlaneStorage();
+    bool missing_fluct = false;
     for (int lev = 0; lev <= finest_level; ++lev) {
       if (
         lev < static_cast<int>(chk_recycling_ba.size()) &&
@@ -1182,7 +1189,24 @@ PeleLM::ReadCheckPointFile()
                       lev, m_restart_chkfile, level_prefix, "recycle_mean"));
         m_inlet_recycling.mean_src[lev]->ParallelCopy(
           chk_mean, 0, 0, AMREX_SPACEDIM);
+        // The fluctuation the first step after the restart injects; a
+        // checkpoint written before it was saved has none, and that step
+        // then injects no fluctuation (buildRecyclingPlaneStorage zeroes it)
+        const std::string fluct_file = amrex::MultiFabFileFullPrefix(
+          lev, m_restart_chkfile, level_prefix, "recycle_fluct");
+        if (amrex::VisMF::Exist(fluct_file)) {
+          amrex::VisMF::Read(chk_mean, fluct_file);
+          m_inlet_recycling.fluct_src[lev]->ParallelCopy(
+            chk_mean, 0, 0, AMREX_SPACEDIM);
+        } else {
+          missing_fluct = true;
+        }
       }
+    }
+    if (missing_fluct) {
+      amrex::Print() << "WARNING: the checkpoint has no recycling-plane "
+                     << "fluctuation (recycle_fluct): the first step after "
+                     << "the restart injects none.\n";
     }
     m_inlet_recycling.initialized = true;
     m_inlet_recycling.n_samples = chk_recycling_n_samples;

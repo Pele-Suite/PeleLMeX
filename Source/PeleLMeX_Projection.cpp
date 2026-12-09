@@ -249,8 +249,11 @@ PeleLM::initialPressProjection()
     sigma.resize(finest_level + 1);
     for (int lev = 0; lev <= finest_level; ++lev) {
 
+      // No ghost cells: only the valid cells are set below, and the nodal
+      // solver reads only those (setSigma); unset ghost cells would also be
+      // multiplied by scaleProj_RZ
       sigma[lev] = std::make_unique<amrex::MultiFab>(
-        grids[lev], dmap[lev], sigma_ncomp, nGhost, amrex::MFInfo(),
+        grids[lev], dmap[lev], sigma_ncomp, 0, amrex::MFInfo(),
         *m_factory[lev]);
 
       auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
