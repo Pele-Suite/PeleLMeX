@@ -65,10 +65,10 @@ jobs:
           "run": "./PeleLMeX2d.gnu.DEBUG.drm19.ex flamesheet-drm19-2d.inp amr.max_step=1 amr.plot_int=-1 amr.check_int=-1"}]
 
   # The CMake builds and their ctest runs (-LE no-ci), with MPI:
-  # - Linux, gcc: 2D and 3D, with and without EB, Release and Debug (Debug
-  #   with line tables only, -g1: full debug info made the largest caches);
-  #   the Release ones compare their plot files with development's build
-  #   (except on development itself);
+  # - Linux, gcc: 2D and 3D, with and without EB, Release, comparing their
+  #   plot files with development's build (except on development itself).
+  #   No Debug builds: PeleLMeX has no Debug-only code, and Analysis' checked
+  #   builds have AMReX's assertions and bound checks;
   # - OpenMP: gcc, 2D, with MPI, 2 ranks of 2 threads (PELE_OMP_THREADS),
   #   so that the OpenMP sections are compiled and run threaded;
   # - macOS: the same in Release, built only (macOS runners are scarcer and
@@ -87,29 +87,17 @@ jobs:
     with:
       python-packages: pytest pandas
       configs: >-
-        [{"name": "2d", "label": "gcc, 2D", "mpi": true, "reference": true, "free_disk": true,
+        [{"name": "2d", "label": "gcc, 2D", "mpi": true, "reference": true,
           "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
-         {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "reference": true, "free_disk": true,
+         {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "reference": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
-         {"name": "3d", "label": "gcc, 3D", "mpi": true, "reference": true, "free_disk": true,
+         {"name": "3d", "label": "gcc, 3D", "mpi": true, "reference": true,
           "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
-         {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "reference": true, "free_disk": true,
+         {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "reference": true,
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
-         {"name": "2d-omp", "label": "gcc, 2D, MPI and OpenMP", "mpi": true, "free_disk": true,
+         {"name": "2d-omp", "label": "gcc, 2D, MPI and OpenMP", "mpi": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_OPENMP=ON -DPELE_OMP_THREADS=2",
           "ctest_args": "-LE no-ci"},
-         {"name": "2d-debug", "label": "gcc, 2D, Debug", "mpi": true, "free_disk": true,
-          "build_type": "Debug", "ctest_args": "-LE no-ci",
-          "cmake_args": "-DPELE_DIM=2 -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
-         {"name": "2d-eb-debug", "label": "gcc, 2D EB, Debug", "mpi": true, "free_disk": true,
-          "build_type": "Debug", "ctest_args": "-LE no-ci",
-          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
-         {"name": "3d-debug", "label": "gcc, 3D, Debug", "mpi": true, "free_disk": true,
-          "build_type": "Debug", "ctest_args": "-LE no-ci",
-          "cmake_args": "-DPELE_DIM=3 -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
-         {"name": "3d-eb-debug", "label": "gcc, 3D EB, Debug", "mpi": true, "free_disk": true,
-          "build_type": "Debug", "ctest_args": "-LE no-ci",
-          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
          {"name": "macos-2d", "label": "macOS, 2D: build only", "os": "macos-latest", "mpi": true, "build_only": true,
           "cmake_args": "-DPELE_DIM=2"},
          {"name": "macos-2d-eb", "label": "macOS, 2D EB: build only", "os": "macos-latest", "mpi": true, "build_only": true,
@@ -135,12 +123,12 @@ jobs:
          {"name": "single-3d-eb", "label": "gcc, 3D EB, single: build only", "mpi": true, "build_only": true,
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"}]
 
-  # The 2D tests with the sanitizers and AMReX's checks (PelePhysics'
-  # checked preset), and gcc's line coverage of PeleLMeX's and
-  # PelePhysics' Source, by directory in the job summary (the report is
-  # the artifact coverage-coverage-2d). Serial, building only what the
-  # tests run. Report-only (not in CI-Status) until their first findings
-  # are fixed.
+  # The 2D and 3D tests, with and without EB, with the sanitizers and
+  # AMReX's checks (PelePhysics' checked preset: ASan, UBSan, assertions,
+  # bound checks, NaN-initialised data, floating-point traps), and gcc's
+  # line coverage of PeleLMeX's and PelePhysics' Source, by directory in
+  # the job summary (the report is the artifact coverage-coverage-2d).
+  # Serial, building only what the tests run.
   Analysis:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
@@ -152,6 +140,10 @@ jobs:
           "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
          {"name": "checked-2d-eb", "label": "gcc, 2D EB: sanitizers and AMReX checks", "preset": "checked",
           "build_tests": true, "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "checked-3d", "label": "gcc, 3D: sanitizers and AMReX checks", "preset": "checked",
+          "build_tests": true, "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
+         {"name": "checked-3d-eb", "label": "gcc, 3D EB: sanitizers and AMReX checks", "preset": "checked",
+          "build_tests": true, "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "coverage-2d", "label": "gcc, 2D: coverage", "preset": "coverage",
           "build_tests": true, "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"}]
 
@@ -166,7 +158,6 @@ jobs:
       contents: read
     uses: Pele-Suite/PelePhysics/.github/workflows/pele-ci.yml@080c83d5a793e2a9b556402b2a2101554cd93231
     with:
-      free-disk-space: true
       gpu: >-
         [{"backend": "cuda", "label": "CUDA"},
          {"backend": "cuda", "name": "cuda-eb", "label": "CUDA, EB", "cmake_args": "-DPELE_ENABLE_EB=ON"},
@@ -198,7 +189,7 @@ jobs:
   # pass here. It also fails when Detect-Changes fails, which would otherwise
   # skip every build.
   CI-Status:
-    needs: [Detect-Changes, Checks, GNUmake, Tests, Pele-CI]
+    needs: [Detect-Changes, Checks, GNUmake, Tests, Analysis, Pele-CI]
     if: always()
     runs-on: ubuntu-latest
     # The run's jobs and their annotations, for ci-status to tell a macOS
