@@ -60,6 +60,23 @@ list(JOIN _derive_incomp " " _derive_incomp)
 set(DERIVE_ALL "amr.derive_plot_vars=${_derive_lowmach}")
 set(DERIVE_ALL_INCOMP "amr.derive_plot_vars=turbforces ${_derive_incomp}")
 
+# Threads for a test registered here with add_test, as pele_add_case gives
+# its own: in an OpenMP CPU build with PELE_OMP_THREADS (PelePhysics'
+# testing support), PELE_OMP_THREADS threads on each of the PELE_NP ranks,
+# ctest counting them all, and no binding of the ranks to cores (Open MPI
+# 4: OMPI_MCA_, 5: PRTE_MCA_). Nothing otherwise.
+function(lmex_test_threads NAME)
+  if(PELE_ENABLE_OPENMP AND PELE_OMP_THREADS
+     AND NOT (PELE_ENABLE_CUDA OR PELE_ENABLE_HIP OR PELE_ENABLE_SYCL))
+    math(EXPR procs "${PELE_NP} * ${PELE_OMP_THREADS}")
+    set_tests_properties(${NAME} PROPERTIES PROCESSORS ${procs})
+    set_property(TEST ${NAME} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+                 OMP_NUM_THREADS=set:${PELE_OMP_THREADS}
+                 OMPI_MCA_hwloc_base_binding_policy=set:none
+                 PRTE_MCA_hwloc_default_binding_policy=set:none)
+  endif()
+endfunction()
+
 # Mesh-mapping round-off equivalence: run <NAME>.inp (a ConstantMap run with
 # factors FAC, comma separated) and <NAME>_ref.inp (the unmapped run of the
 # same physical problem on the same index grid) for 5 steps, and require
@@ -71,10 +88,9 @@ set(DERIVE_ALL_INCOMP "amr.derive_plot_vars=turbforces ${_derive_incomp}")
 # <INPUT> for 2 steps on SRC_MAXLEV + 1 levels and writes pltsrc00002; the
 # case then starts <INPUT> from it, coarsened 2x (peleLM.initDataPlt_coarsen:
 # the plot file's level 0 becomes level 1) on a base of NCELL cells and
-# MAXLEV + 1 levels, with the bounds check. MAXLEV is SRC_MAXLEV + 1 at most:
-# a level finer than the plot file's finest is interpolated from its
-# intermediate levels, which read unset ghost cells (PelePhysics'
-# PltFileManager::fillPatchFromPlt).
+# MAXLEV + 1 levels, with the bounds check. With MAXLEV > SRC_MAXLEV + 1, the
+# finest levels are finer than the plot file's finest and are interpolated
+# from its levels (PelePhysics' PltFileManager::fillPatchFromPlt).
 function(add_test_initdataplt NAME EXE_DIR INPUT NCELL SRC_MAXLEV MAXLEV)
   set(src ${CMAKE_SOURCE_DIR}/Exec/RegTests/${EXE_DIR})
   set(dir ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${NAME}-source)
@@ -89,6 +105,7 @@ function(add_test_initdataplt NAME EXE_DIR INPUT NCELL SRC_MAXLEV MAXLEV)
   set_tests_properties(${NAME}-source PROPERTIES
     TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
     LABELS "regression" FIXTURES_SETUP ${NAME} ATTACHED_FILES "${dir}/${NAME}-source.log")
+  lmex_test_threads(${NAME}-source)
   pele_add_case(NAME ${NAME} EXE_DIR ${EXE_DIR} INPUT ${INPUT} CHECKS bounds
                 OPTIONS amr.initDataPlt=${dir}/pltsrc00002 peleLM.initDataPlt_coarsen=1
                         "amr.n_cell=${NCELL}" amr.max_level=${MAXLEV})
@@ -117,6 +134,7 @@ function(add_test_mapped_pair NAME EXE_DIR FAC TOL)
     TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
     LABELS "regression;verification"
     ATTACHED_FILES "${dir}/${NAME}.ref.log;${dir}/${NAME}.log")
+  lmex_test_threads(${NAME})
 endfunction()
 
 #=============================================================================
@@ -160,9 +178,10 @@ if(NOT PELE_ENABLE_EB)
     # Four levels from a 64 x 64 base, regridded every 5 steps
     pele_add_case(NAME hotbubble-amr-${PELE_DIM}d EXE_DIR HotBubble
                   INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt)
-    # Initial data from a plot file, coarsened 2x (peleLM.initDataPlt_coarsen)
+    # Initial data from a plot file, coarsened 2x (peleLM.initDataPlt_coarsen),
+    # with a level finer than the plot file's finest
     add_test_initdataplt(hotbubble-initplt-${PELE_DIM}d HotBubble hotbubble-${PELE_DIM}d.inp
-                         "16 32" 1 2)
+                         "16 32" 1 3)
     pele_add_case(NAME passive-scalar-${PELE_DIM}d EXE_DIR PassiveScalar
                   CHECKS bounds conservation)
     pele_add_case(NAME covo-${PELE_DIM}d EXE_DIR PeriodicCases

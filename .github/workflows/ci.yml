@@ -69,6 +69,8 @@ jobs:
   #   with line tables only, -g1: full debug info made the largest caches);
   #   the Release ones compare their plot files with development's build
   #   (except on development itself);
+  # - OpenMP: gcc, 2D, with MPI, 2 ranks of 2 threads (PELE_OMP_THREADS),
+  #   so that the OpenMP sections are compiled and run threaded;
   # - macOS: the same in Release, built only (macOS runners are scarcer and
   #   slower; the tests run on Linux);
   # - hypre: AMReX's composite (all AMR levels) hypre/AlgMG solvers, with
@@ -93,6 +95,9 @@ jobs:
           "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
          {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "reference": true, "free_disk": true,
           "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+         {"name": "2d-omp", "label": "gcc, 2D, MPI and OpenMP", "mpi": true, "free_disk": true,
+          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_OPENMP=ON -DPELE_OMP_THREADS=2",
+          "ctest_args": "-LE no-ci"},
          {"name": "2d-debug", "label": "gcc, 2D, Debug", "mpi": true, "free_disk": true,
           "build_type": "Debug", "ctest_args": "-LE no-ci",
           "cmake_args": "-DPELE_DIM=2 -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g1'"},
@@ -196,6 +201,12 @@ jobs:
     needs: [Detect-Changes, Checks, GNUmake, Tests, Pele-CI]
     if: always()
     runs-on: ubuntu-latest
+    # The run's jobs and their annotations, for ci-status to tell a macOS
+    # job that never found a runner from a failure
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     steps:
       - name: Clone
         uses: actions/checkout@v7
