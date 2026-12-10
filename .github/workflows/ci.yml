@@ -39,13 +39,13 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/detect-changes.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
 
   # clang-format over Source and Exec, codespell, and .clang-format and
   # .clang-tidy the same as PelePhysics'. Every build waits for it.
   Checks:
     needs: Detect-Changes
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-checks.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-checks.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       format-dirs: Source Exec
       source-changes: ${{ needs['Detect-Changes'].outputs['has-source-changes'] == 'true' }}
@@ -55,7 +55,7 @@ jobs:
   GNUmake:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-gnumake.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-gnumake.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       label: 'gcc, 2D, debug: build and run'
       make-args: COMP=gnu USE_MPI=FALSE USE_CCACHE=TRUE DEBUG=TRUE
@@ -81,7 +81,7 @@ jobs:
   Tests:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       python-packages: pynose pandas
       configs: >-
@@ -139,7 +139,7 @@ jobs:
   Analysis:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       python-packages: pynose pandas
       configs: >-
@@ -159,7 +159,7 @@ jobs:
     permissions:
       actions: read  # clang-tidy's databases of earlier runs
       contents: read
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-ci.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-ci.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       free-disk-space: true
       gpu: >-
@@ -182,7 +182,7 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-codeql.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-codeql.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
     with:
       codeql-exclude: |
         -**/Submodules/PelePhysics/**
@@ -196,6 +196,12 @@ jobs:
     needs: [Detect-Changes, Checks, GNUmake, Tests, Pele-CI]
     if: always()
     runs-on: ubuntu-latest
+    # The run's jobs and their annotations, for ci-status to tell a macOS
+    # job that never found a runner from a failure
+    permissions:
+      actions: read
+      checks: read
+      contents: read
     steps:
       - name: Clone
         uses: actions/checkout@v7
