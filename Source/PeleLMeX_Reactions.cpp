@@ -498,20 +498,20 @@ PeleLM::getHeatRelease(const int a_lev, amrex::MultiFab* a_HR)
       HRR_ma[box_no](i, j, k) = mani_hrr;
     });
 #else
-  amrex::MultiFab Enth(grids[a_lev], dmap[a_lev], NUM_SPECIES, 0);
   auto* ldataR_p = getLevelDataReactPtr(a_lev);
   auto const& react_ma = ldataR_p->I_R.const_arrays();
-  auto const& enth_ma = Enth.arrays();
   auto const& HRR_ma = a_HR->arrays();
   amrex::ParallelFor(
-    *a_HR, [state_n_ma, enth_ma, leosparm, HRR_ma, react_ma] AMREX_GPU_DEVICE(
+    *a_HR, [state_n_ma, leosparm, HRR_ma, react_ma] AMREX_GPU_DEVICE(
              int box_no, int i, int j, int k) noexcept {
-      amrex::Array4<amrex::Real const> T(state_n_ma[box_no], TEMP);
-      getHGivenT(i, j, k, T, enth_ma[box_no], leosparm);
+      // Species enthalpies in the cell: no level-sized array needed
+      auto eos = pele::physics::PhysicsType::eos(leosparm);
+      amrex::Real hi_spec_cgs[NUM_SPECIES] = {0.0};
+      eos.T2Hi(state_n_ma[box_no](i, j, k, TEMP), hi_spec_cgs);
       HRR_ma[box_no](i, j, k) = 0.0;
       for (int n = 0; n < NUM_SPECIES; ++n) {
         HRR_ma[box_no](i, j, k) -=
-          enth_ma[box_no](i, j, k, n) * react_ma[box_no](i, j, k, n);
+          c2m::H(hi_spec_cgs[n]) * react_ma[box_no](i, j, k, n);
       }
     });
 #endif

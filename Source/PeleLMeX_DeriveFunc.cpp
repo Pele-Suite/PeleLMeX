@@ -91,24 +91,21 @@ pelelmex_derheatrelease(
       HRR(i, j, k) = mani_hrr;
     });
 #else
-  amrex::FArrayBox EnthFab;
-  EnthFab.resize(bx, NUM_SPECIES, amrex::The_Async_Arena());
-
   auto const temp = statefab.const_array(TEMP);
-  auto const& Hi = EnthFab.array();
   auto HRR = derfab.array(dcomp);
   auto const react = reactfab.const_array();
   auto const* leosparm = a_pelelm->eos_parms.device_parm();
   amrex::ParallelFor(
-    bx, [temp, Hi, leosparm, HRR,
+    bx, [temp, leosparm, HRR,
          react] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-      getHGivenT(i, j, k, temp, Hi, leosparm);
+      auto eos = pele::physics::PhysicsType::eos(leosparm);
+      amrex::Real hi_spec_cgs[NUM_SPECIES] = {0.0};
+      eos.T2Hi(temp(i, j, k), hi_spec_cgs);
       HRR(i, j, k) = 0.0;
       for (int n = 0; n < NUM_SPECIES; ++n) {
-        HRR(i, j, k) -= Hi(i, j, k, n) * react(i, j, k, n);
+        HRR(i, j, k) -= c2m::H(hi_spec_cgs[n]) * react(i, j, k, n);
       }
     });
-  amrex::Gpu::streamSynchronize();
 #endif
 }
 
