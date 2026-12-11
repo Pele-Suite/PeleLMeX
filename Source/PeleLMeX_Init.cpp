@@ -528,6 +528,15 @@ PeleLM::projectInitSolution()
               advanceChemistry(lev, dtInit / 2.0, Forcing);
             }
           }
+          // With max_step_retries > 0, CVODE flags a failure instead of
+          // aborting: stop here, before I_R is used.  Negative mass
+          // fractions are not checked, as without retries.
+          if (
+            m_max_step_retries > 0 &&
+            checkChemistryFailure(lev, /*a_check_negY=*/false)) {
+            amrex::Abort(
+              "Chemistry integration failed during the initial projection");
+          }
           if (m_doLoadBalance != 0) {
             loadBalanceChemLev(lev);
           }
@@ -595,7 +604,12 @@ PeleLM::initialIterations()
                      << "]   ================ \n";
     }
     constexpr int is_init = 1;
+    m_step_failed = false;
     Advance(is_init);
+    if (m_step_failed) {
+      amrex::Abort(
+        "Chemistry integration failed during the initial iterations");
+    }
 
     // Pass new pressure and gp from New to Old
     copyPressNewToOld();

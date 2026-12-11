@@ -21,7 +21,155 @@ PeleLM::advanceChemistry(const std::unique_ptr<AdvanceAdvData>& advData)
         advanceChemistry(lev, m_dt, advData->Forcing[lev]);
       }
     }
+    if (m_max_step_retries > 0 && checkChemistryFailure(lev)) {
+      m_step_failed = true;
+      return;
+    }
   }
+}
+
+// Did the chemistry integration on this level fail?  The integrator marks a
+// failed cell with a negative function count (CVODE with
+// cvode.abort_on_failure = 0); with a_check_negY, a cell with a mass fraction
+// below -peleLM.step_reject_negY after the integration counts as failed too
+// (not with the manifold EOS, whose variables are not mass fractions).  Cells
+// covered by a finer level are skipped: the chemistry does not update them.
+// Reports the worst failed cell of each rank; returns the same on all ranks.
+bool
+PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
+{
+  BL_PROFILE("PeleLMeX::checkChemistryFailure()");
+  auto* ldataOld_p = getLevelDataPtr(lev, AmrOldTime);
+  auto* ldataNew_p = getLevelDataPtr(lev, AmrNewTime);
+  auto* ldataR_p = getLevelDataReactPtr(lev);
+#ifdef USE_MANIFOLD_EOS
+  amrex::ignore_unused(a_check_negY);
+  const amrex::Real negY = 0.0;
+#else
+  const amrex::Real negY = a_check_negY ? m_step_reject_negY : 0.0;
+#endif
+  const bool masked = (lev != finest_level);
+
+  auto const& fca = ldataR_p->functC.const_arrays();
+  auto const& sa = ldataNew_p->state.const_arrays();
+  auto const& ma = masked ? m_coveredMask[lev]->const_arrays()
+                          : amrex::MultiArray4<int const>{};
+  amrex::Long nfail = amrex::ParReduce(
+    amrex::TypeList<amrex::ReduceOpSum>{}, amrex::TypeList<amrex::Long>{},
+    ldataR_p->functC, amrex::IntVect(0),
+    [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
+      -> amrex::GpuTuple<amrex::Long> {
+      if (masked && ma[box_no](i, j, k) == 0) {
+        return {0};
+      }
+      bool bad = fca[box_no](i, j, k) < 0.0;
+      if (!bad && negY > 0.0) {
+        amrex::Real rho = 0.0;
+        pele::physics::PhysicsType::eos_type::RY2R(
+          sa[box_no].cellData(i, j, k), rho, FIRSTSPEC);
+        for (int n = 0; n < NUM_SPECIES; ++n) {
+          bad = bad || (sa[box_no](i, j, k, FIRSTSPEC + n) < -negY * rho);
+        }
+      }
+      return {bad ? 1 : 0};
+    });
+
+  amrex::Long ncvode = 0;
+  if (nfail > 0) {
+    // Rare path: find the worst failed cell of this rank on the host.  On
+    // GPU, CVODE integrates a box as one system and a failure flags every
+    // cell of it: report the most negative mass fraction, else the hottest
+    // cell, rather than the first flagged one.
+    const amrex::GeometryData gd = geom[lev].data();
+    bool found = false;
+    bool w_cvode = false;
+    amrex::Real w_ymin = 0.0;
+    amrex::Real w_T = 0.0;
+    amrex::IntVect w_iv;
+    for (amrex::MFIter mfi(ldataR_p->functC); mfi.isValid(); ++mfi) {
+      const amrex::Box& bx = mfi.validbox();
+      amrex::FArrayBox fc_h(bx, 1, amrex::The_Pinned_Arena());
+      fc_h.copy<amrex::RunOn::Device>(ldataR_p->functC[mfi], bx);
+      amrex::FArrayBox T_h(bx, 1, amrex::The_Pinned_Arena());
+      T_h.copy<amrex::RunOn::Device>(ldataOld_p->state[mfi], TEMP, 0, 1);
+      amrex::FArrayBox rY_h(bx, NUM_SPECIES, amrex::The_Pinned_Arena());
+      rY_h.copy<amrex::RunOn::Device>(
+        ldataNew_p->state[mfi], FIRSTSPEC, 0, NUM_SPECIES);
+      amrex::IArrayBox m_h;
+      if (masked) {
+        m_h.resize(bx, 1, amrex::The_Pinned_Arena());
+        m_h.copy<amrex::RunOn::Device>((*m_coveredMask[lev])[mfi], bx);
+      }
+      amrex::Gpu::streamSynchronize();
+      auto const& msk = masked ? m_h.const_array() : amrex::Array4<int const>{};
+      auto const& fc = fc_h.const_array();
+      auto const& T = T_h.const_array();
+      auto const& rY = rY_h.const_array();
+      amrex::LoopOnCpu(bx, [&](int i, int j, int k) {
+        if (masked && msk(i, j, k) == 0) {
+          return;
+        }
+        amrex::Real rho = 0.0;
+        amrex::Real ymin = 0.0;
+        pele::physics::PhysicsType::eos_type::RY2R(rY.cellData(i, j, k), rho);
+        for (int n = 0; n < NUM_SPECIES; ++n) {
+          ymin = amrex::min(ymin, rY(i, j, k, n) / rho);
+        }
+        const bool cv = fc(i, j, k) < 0.0;
+        const bool ny = negY > 0.0 && ymin < -negY;
+        if (!cv && !ny) {
+          return;
+        }
+        ncvode += cv ? 1 : 0;
+        // Worse: a clearly negative mass fraction, then the lower one, then
+        // the hotter cell
+        const bool w_neg = found && w_ymin < -negY;
+        const bool c_neg = ymin < -negY;
+        bool worse = !found;
+        if (!worse) {
+          if (c_neg != w_neg) {
+            worse = c_neg;
+          } else if (c_neg) {
+            worse = ymin < w_ymin;
+          } else {
+            worse = T(i, j, k) > w_T;
+          }
+        }
+        if (worse) {
+          found = true;
+          w_cvode = cv;
+          w_ymin = ymin;
+          w_T = T(i, j, k);
+          w_iv = amrex::IntVect(AMREX_D_DECL(i, j, k));
+        }
+      });
+    }
+    if (found) {
+      amrex::AllPrint() << "CHEMFAIL " << (w_cvode ? "cvode" : "negY")
+                        << " min Y " << w_ymin << " lev " << lev << " SDC iter "
+                        << m_sdcIter << " cell " << w_iv << " at ("
+                        << AMREX_D_TERM(
+                             m_map_eval.x_phys_cc(0, w_iv[0], gd),
+                             << ", " << m_map_eval.x_phys_cc(1, w_iv[1], gd),
+                             << ", " << m_map_eval.x_phys_cc(2, w_iv[2], gd))
+                        << ") T^n " << w_T << " (" << nfail
+                        << " cells flagged on this rank, " << ncvode
+                        << " by CVODE)\n";
+    }
+  }
+  amrex::ParallelDescriptor::ReduceLongSum({nfail, ncvode});
+  if (nfail > 0) {
+    amrex::Print() << " Chemistry integration failed in " << nfail
+                   << " cells on level " << lev << " (step " << m_nstep
+                   << ", SDC iter " << m_sdcIter << ", dt " << m_dt;
+#ifdef AMREX_USE_GPU
+    if (ncvode > 0) {
+      amrex::Print() << "; on GPU every cell of a failed CVODE batch counts";
+    }
+#endif
+    amrex::Print() << ")\n";
+  }
+  return nfail > 0;
 }
 
 // This advanceChemistry is called on the finest level

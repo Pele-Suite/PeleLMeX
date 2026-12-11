@@ -748,6 +748,26 @@ PeleLM::readParameters()
   pp.query("print_chi_convergence", m_print_chi_convergence);
   parseUserKey(pp, "chi_correction_type", chicorr, m_chi_correction_type);
   pp.query("floor_species", m_floor_species);
+  pp.query("max_step_retries", m_max_step_retries);
+  pp.query("step_retry_factor", m_step_retry_factor);
+  pp.query("step_reject_negY", m_step_reject_negY);
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    m_step_retry_factor > 0.0 && m_step_retry_factor < 1.0,
+    "peleLM.step_retry_factor must be in (0,1)");
+  if (m_max_step_retries > 0) {
+#ifdef PELE_USE_SPRAY
+    amrex::Abort("peleLM.max_step_retries > 0 is not supported with sprays");
+#endif
+#ifdef PELE_USE_PLASMA
+    amrex::Abort("peleLM.max_step_retries > 0 is not supported with plasma");
+#endif
+    // A failed CVODE integration must come back to PeleLMeX (flagged in the
+    // function count) rather than abort, so that the step can be redone
+    amrex::ParmParse ppcv("cvode");
+    if (!ppcv.contains("abort_on_failure")) {
+      ppcv.add("abort_on_failure", 0);
+    }
+  }
   pp.query("dPdt_factor", m_dpdtFactor);
   pp.query("memory_checks", m_checkMem);
   pp.query("divu_dt_factor", m_divu_dtFactor);
