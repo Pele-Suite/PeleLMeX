@@ -349,13 +349,13 @@ PeleLM::MakeNewLevelFromCoarse(
 #endif
 
   // New leveldatas
-  std::unique_ptr<LevelData> n_leveldata_old(new LevelData(
-    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
-    m_use_soret, static_cast<int>(m_do_les)));
-
   std::unique_ptr<LevelData> n_leveldata_new(new LevelData(
     ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
     m_use_soret, static_cast<int>(m_do_les)));
+
+  std::unique_ptr<LevelData> n_leveldata_old(new LevelData(
+    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+    m_use_soret, static_cast<int>(m_do_les), n_leveldata_new.get()));
 
   // Mesh-mapping metrics (and the mapping-aware interpolators) must exist
   // BEFORE the coarse->fine fill so the new level is prolonged
@@ -481,13 +481,13 @@ PeleLM::RemakeLevel(
 #endif
 
   // New leveldatas
-  std::unique_ptr<LevelData> n_leveldata_old(new LevelData(
-    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
-    m_use_soret, static_cast<int>(m_do_les)));
-
   std::unique_ptr<LevelData> n_leveldata_new(new LevelData(
     ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
     m_use_soret, static_cast<int>(m_do_les)));
+
+  std::unique_ptr<LevelData> n_leveldata_old(new LevelData(
+    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+    m_use_soret, static_cast<int>(m_do_les), n_leveldata_new.get()));
 
   // Re-define the mesh-mapping metrics on the new ba/dm and rebuild the
   // interpolators BEFORE the fill, so the remade level uses the current,

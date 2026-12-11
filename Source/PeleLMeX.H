@@ -195,7 +195,8 @@ public:
       const int a_nAux,
       const int a_nGrowState,
       const int a_use_soret,
-      const int a_do_les);
+      const int a_do_les,
+      const LevelData* a_shareDiffusivity = nullptr);
 
     // cell-centered state multifabs
     amrex::MultiFab
@@ -214,6 +215,9 @@ public:
       visc_turb_fc; // Turbulent Viscosity (dim:)
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
       lambda_turb_fc;            // Turbulent thermal conductivity (dim:)
+    // Diffusivities. The old-time level data aliases the new-time ones (see
+    // a_shareDiffusivity): the old-time values are read only at the start
+    // of a step, before calcDiffusivity(AmrNewTime) would overwrite them
     amrex::MultiFab diff_cc;     // Diffusivity (dim:NUM_SPECIES+2)
     amrex::MultiFab diff_aux_cc; // Diffusivity of auxiliaries (dim:m_nAux)
 #ifdef PELE_USE_PLASMA
