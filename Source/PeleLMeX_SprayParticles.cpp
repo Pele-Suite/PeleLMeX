@@ -223,22 +223,16 @@ PeleLM::SpraySetState(const amrex::Real& a_flow_dt)
     // The state the particles read is freed once they have moved
     // (SprayMKD); the source is kept, for the plots. Each is reallocated only
     // when its grids or ghost cells change, freeing the old one first.
-    if (
-      mesh_regrid || !m_spraystate[lev] ||
-      m_spraystate[lev]->nGrow() != state_ghosts) {
-      m_spraystate[lev].reset();
-      m_spraystate[lev] = std::make_unique<amrex::MultiFab>(
-        grids[lev], dmap[lev], NVAR, state_ghosts, amrex::MFInfo(),
-        *m_factory[lev]);
-    }
-    if (
-      mesh_regrid || !m_spraysource[lev] ||
-      m_spraysource[lev]->nGrow() != source_ghosts) {
-      m_spraysource[lev].reset();
-      m_spraysource[lev] = std::make_unique<amrex::MultiFab>(
-        grids[lev], dmap[lev], num_spray_src, source_ghosts, amrex::MFInfo(),
-        *m_factory[lev]);
-    }
+    auto reallocIfChanged =
+      [&](std::unique_ptr<amrex::MultiFab>& mf, int ncomp, int ng) {
+        if (mesh_regrid || !mf || mf->nGrow() != ng) {
+          mf.reset();
+          mf = std::make_unique<amrex::MultiFab>(
+            grids[lev], dmap[lev], ncomp, ng, amrex::MFInfo(), *m_factory[lev]);
+        }
+      };
+    reallocIfChanged(m_spraystate[lev], NVAR, state_ghosts);
+    reallocIfChanged(m_spraysource[lev], num_spray_src, source_ghosts);
     fillpatch_state(lev, m_cur_time, *(m_spraystate[lev]), state_ghosts);
     m_spraysource[lev]->setVal(0.);
   }
