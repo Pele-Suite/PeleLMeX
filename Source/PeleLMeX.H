@@ -254,11 +254,12 @@ public:
       const amrex::Vector<amrex::DistributionMapping>& dm,
       const amrex::Vector<std::unique_ptr<amrex::FabFactory<amrex::FArrayBox>>>&
         factory,
-      const int a_nGrowAdv,
       const int a_use_wbar,
       const int a_use_soret,
       const int a_nAux,
       const int is_init = 0);
+    // The diffusion terms have no ghost cells: they are computed and read on
+    // valid cells only
     amrex::Vector<amrex::MultiFab> Dn;   // Diffusion term t^n
     amrex::Vector<amrex::MultiFab> Dnp1; // Diffusion term t^(n+1,k)
     amrex::Vector<amrex::MultiFab> Dhat; // Diffusion term t^(n+1,k+1)

@@ -96,7 +96,6 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
   const amrex::Vector<amrex::DistributionMapping>& dm,
   const amrex::Vector<std::unique_ptr<amrex::FabFactory<amrex::FArrayBox>>>&
     factory,
-  const int nGrowAdv,
   const int a_use_wbar,
   const int a_use_soret,
   const int a_nAux,
@@ -107,14 +106,13 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
     // Define MFs
     for (int lev = 0; lev <= a_finestLevel; ++lev) {
       Dnp1.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
     }
     if (a_nAux > 0) {
       Dnp1_aux.reserve(a_finestLevel + 1);
       for (int lev = 0; lev <= a_finestLevel; ++lev) {
         Dnp1_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
       }
     }
   } else {
@@ -139,18 +137,14 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
     // Define MFs
     for (int lev = 0; lev <= a_finestLevel; ++lev) {
       Dn.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
       Dnp1.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
       Dhat.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
       if (a_use_wbar != 0) {
         Dwbar.emplace_back(
-          ba[lev], dm[lev], NUM_SPECIES, nGrowAdv, amrex::MFInfo(),
-          *factory[lev]);
+          ba[lev], dm[lev], NUM_SPECIES, 0, amrex::MFInfo(), *factory[lev]);
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           const amrex::BoxArray& faceba =
             amrex::convert(ba[lev], amrex::IntVect::TheDimensionVector(idim));
@@ -160,8 +154,7 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
       }
       if (a_use_soret != 0) {
         DT.emplace_back(
-          ba[lev], dm[lev], NUM_SPECIES, nGrowAdv, amrex::MFInfo(),
-          *factory[lev]);
+          ba[lev], dm[lev], NUM_SPECIES, 0, amrex::MFInfo(), *factory[lev]);
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           const amrex::BoxArray& faceba =
             amrex::convert(ba[lev], amrex::IntVect::TheDimensionVector(idim));
@@ -171,11 +164,11 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
       }
       if (a_nAux > 0) {
         Dn_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
         Dnp1_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
         Dhat_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
       }
     }
   }
@@ -349,12 +342,10 @@ PeleLM::copyDiffusionOldToNew(const std::unique_ptr<AdvanceDiffData>& diffData)
 {
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(
-      diffData->Dnp1[lev], diffData->Dn[lev], 0, 0, NUM_SPECIES + 2,
-      m_nGrowAdv);
+      diffData->Dnp1[lev], diffData->Dn[lev], 0, 0, NUM_SPECIES + 2, 0);
     if (m_nAux > 0) {
       amrex::MultiFab::Copy(
-        diffData->Dnp1_aux[lev], diffData->Dn_aux[lev], 0, 0, m_nAux,
-        m_nGrowAdv);
+        diffData->Dnp1_aux[lev], diffData->Dn_aux[lev], 0, 0, m_nAux, 0);
     }
   }
 }
