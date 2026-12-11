@@ -39,10 +39,17 @@ PeleLM::getVelForces(
 {
 
   // State at a_time: at half time only the state is needed, so fill it into
-  // a temporary rather than building a whole half-time LevelData
+  // a temporary rather than building a whole half-time LevelData. Valid
+  // cells only (the forces are computed there), except with plasma, where
+  // the Lorentz force takes a gradient of phiV
+#ifdef PELE_USE_PLASMA
+  const int nGrowHalf = m_nGrowState;
+#else
+  const int nGrowHalf = 0;
+#endif
   std::unique_ptr<amrex::MultiFab> stateHalf;
   if (a_time == AmrHalfTime) {
-    stateHalf = fillPatchState(lev, getTime(lev, a_time), m_nGrowState);
+    stateHalf = fillPatchState(lev, getTime(lev, a_time), nGrowHalf);
   }
   const amrex::MultiFab& state =
     stateHalf ? *stateHalf : getLevelDataPtr(lev, a_time)->state;

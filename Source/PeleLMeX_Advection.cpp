@@ -249,12 +249,15 @@ PeleLM::updateVelocity(const std::unique_ptr<AdvanceAdvData>& advData)
     AmrOldTime, GetVecOfPtrs(divtau), use_density, CrankNicholsonFactor);
 
   //----------------------------------------------------------------
-  // Get velocity forcing at half time including lagged grad P term
-  constexpr int nGrow_force = 1;
+  // Get velocity forcing at half time including lagged grad P term. No
+  // ghost cells: the update below reads valid cells only
+  constexpr int nGrow_force = 0;
   amrex::Vector<amrex::MultiFab> velForces;
   velForces.reserve(finest_level + 1);
   for (int lev = 0; lev <= finest_level; ++lev) {
-    velForces.emplace_back(grids[lev], dmap[lev], AMREX_SPACEDIM, nGrow_force);
+    velForces.emplace_back(
+      grids[lev], dmap[lev], AMREX_SPACEDIM, nGrow_force, amrex::MFInfo(),
+      Factory(lev));
   }
   constexpr int add_gradP = 1;
   getVelForces(

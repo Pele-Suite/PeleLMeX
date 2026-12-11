@@ -1983,17 +1983,10 @@ PeleLM::getScalarDiffForce(
       });
   }
   amrex::Gpu::streamSynchronize();
-
-  // Fill forcing ghost cells
-  if (advData->Forcing[0].nGrow() > 0) {
-    fillpatch_forces(
-      m_cur_time, GetVecOfPtrs(advData->Forcing), advData->Forcing[0].nGrow());
-  }
-  if (m_nAux > 0 && advData->Forcing_aux[0].nGrow() > 0) {
-    fillpatch_forces(
-      m_cur_time, GetVecOfPtrs(advData->Forcing_aux),
-      advData->Forcing_aux[0].nGrow());
-  }
+  // The forcing ghost cells are not filled: the diffusion solves, updates
+  // and chemistry read valid cells only (the advection forcing, which the
+  // Godunov predictor reads in ghost cells, is rebuilt and filled by
+  // getScalarAdvForce)
 }
 
 void
