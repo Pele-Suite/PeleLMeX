@@ -743,9 +743,7 @@ PeleLM::extrapolateIR(int is_initIter)
     if (m_IR_nhist >= 1 && m_IR_h1[lev]) {
       m_IR_h2[lev] = std::move(m_IR_h1[lev]);
     }
-    m_IR_h1[lev] = std::make_unique<amrex::MultiFab>(
-      IR.boxArray(), IR.DistributionMap(), nc, ng);
-    amrex::MultiFab::Copy(*m_IR_h1[lev], cur, 0, 0, nc, ng);
+    m_IR_h1[lev] = std::make_unique<amrex::MultiFab>(std::move(cur));
   }
   m_IR_dt_h2 = m_IR_dt_h1;
   m_IR_dt_h1 = dt_c;

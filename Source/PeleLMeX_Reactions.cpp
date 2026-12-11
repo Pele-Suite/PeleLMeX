@@ -311,19 +311,18 @@ PeleLM::advanceChemistryBAChem(
 #endif
   }
 
-  // ParallelCopy into newstate MFs
-  // Get the entire new state
-  amrex::MultiFab StateTemp(grids[lev], dmap[lev], NUM_SPECIES + 3, 0);
-  StateTemp.ParallelCopy(chemState, 0, 0, NUM_SPECIES + 3);
+  // ParallelCopy the species, rhoH and T straight into the new state (same
+  // order there: FIRSTSPEC.., RHOH, TEMP)
+  static_assert(
+    RHOH == FIRSTSPEC + NUM_SPECIES && TEMP == RHOH + 1,
+    "advanceChemistryBAChem copies species, rhoH and T as one block");
+  ldataNew_p->state.ParallelCopy(chemState, 0, FIRSTSPEC, NUM_SPECIES + 2);
   ldataR_p->functC.ParallelCopy(functC, 0, 0, 1);
 #ifdef PELE_USE_PLASMA
-  amrex::MultiFab nETemp(grids[lev], dmap[lev], 1, 0);
-  nETemp.ParallelCopy(chemnE, 0, 0, 1);
-  auto const& nE_tmp_ma = nETemp.const_arrays();
+  ldataNew_p->state.ParallelCopy(chemnE, 0, NE, 1);
 #endif
 
-  // Pass from temp state MF to leveldata and set reaction term
-  auto const& state_tmp_ma = StateTemp.const_arrays();
+  // Set the reaction term
   auto const& state_o_ma = ldataOld_p->state.const_arrays();
   auto const& state_n_ma = ldataNew_p->state.arrays();
   auto const& extF_ma = a_extForcing.const_arrays();
@@ -332,37 +331,27 @@ PeleLM::advanceChemistryBAChem(
 
   amrex::ParallelFor(
     ldataNew_p->state, amrex::IntVect(0), NUM_SPECIES,
-    [state_tmp_ma, state_n_ma, state_o_ma, extF_ma, rhoYdot_ma,
+    [state_n_ma, state_o_ma, extF_ma, rhoYdot_ma,
      dt_inv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
       amrex::Array4<amrex::Real const> rhoY_o(state_o_ma[box_no], FIRSTSPEC);
-      amrex::Array4<amrex::Real> rhoY_n(state_n_ma[box_no], FIRSTSPEC);
-      rhoY_n(i, j, k, n) = state_tmp_ma[box_no](i, j, k, n);
+      amrex::Array4<amrex::Real const> rhoY_n(state_n_ma[box_no], FIRSTSPEC);
       rhoYdot_ma[box_no](i, j, k, n) =
         -(rhoY_o(i, j, k, n) - rhoY_n(i, j, k, n)) * dt_inv -
         extF_ma[box_no](i, j, k, n);
     });
+#ifdef PELE_USE_PLASMA
   amrex::ParallelFor(
-    ldataNew_p->state, [state_tmp_ma, state_n_ma
-#ifdef PELE_USE_PLASMA
-                        ,
-                        state_o_ma, extF_ma, rhoYdot_ma, nE_tmp_ma, dt_inv
-#endif
-  ] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-      amrex::Array4<amrex::Real> rhoH_n(state_n_ma[box_no], RHOH);
-      amrex::Array4<amrex::Real> temp_n(state_n_ma[box_no], TEMP);
-      rhoH_n(i, j, k) = state_tmp_ma[box_no](i, j, k, NUM_SPECIES);
-      temp_n(i, j, k) = state_tmp_ma[box_no](i, j, k, NUM_SPECIES + 1);
-#ifdef PELE_USE_PLASMA
-      amrex::Array4<amrex::Real> nE_n(state_n_ma[box_no], NE);
+    ldataNew_p->state,
+    [state_n_ma, state_o_ma, extF_ma, rhoYdot_ma,
+     dt_inv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+      amrex::Array4<amrex::Real const> nE_n(state_n_ma[box_no], NE);
       amrex::Array4<amrex::Real const> nE_o(state_o_ma[box_no], NE);
       amrex::Array4<amrex::Real const> FnE(extF_ma[box_no], NUM_SPECIES + 1);
       amrex::Array4<amrex::Real> nEdot(rhoYdot_ma[box_no], NUM_SPECIES);
-      // Pass into leveldata_new
-      nE_n(i, j, k) = nE_tmp_ma[box_no](i, j, k);
       // Compute I_R
       nEdot(i, j, k) = -(nE_o(i, j, k) - nE_n(i, j, k)) * dt_inv - FnE(i, j, k);
-#endif
     });
+#endif
   amrex::Gpu::streamSynchronize();
 }
 
