@@ -739,7 +739,9 @@ solution of each diffusion solve; where the profile is smooth the limiter is
 inactive and the solution is unchanged.  Where it acts, PeleLMeX tightens the
 weights from the solution and re-solves (at most
 ``diffusion.cf_limit_max_outer`` times) until the bound holds for the solution;
-the diffusion fluxes use the final weights.  The explicit diffusion terms use
+the diffusion fluxes use the final weights.  If the bound still does not hold
+after the last re-solve, the run stops with an error asking for a larger
+``diffusion.cf_limit_max_outer``.  The explicit diffusion terms use
 weights computed from the field they are evaluated on.  The enthalpy and
 velocity diffusion are not limited.  Not available with EB or
 ``diffusion.use_mlhypre``.

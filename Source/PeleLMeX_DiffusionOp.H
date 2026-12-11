@@ -22,7 +22,9 @@ class DiffusionOp
 public:
   // Methods
 
-  DiffusionOp(PeleLM* a_pelelm, int ncomp = 1);
+  // a_bounded_fields: the operator diffuses bounded fields (species,
+  // auxiliary scalars), to which diffusion.cf_limit applies
+  DiffusionOp(PeleLM* a_pelelm, int ncomp = 1, bool a_bounded_fields = false);
 
   // a_label names the solved variable in the solver output; "Species" and
   // "Temperature" also select the debug max_iter limits of that solve

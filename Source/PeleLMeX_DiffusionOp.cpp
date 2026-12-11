@@ -4,6 +4,7 @@
 #include <AMReX_String.H>
 #include <AMReX_VisMF.H>
 #include <AMReX_GMRES_MLMG.H>
+#include <string>
 #include <type_traits>
 #include <utility>
 #ifdef AMREX_USE_HYPRE
@@ -180,7 +181,8 @@ setBottomSolver(
 //---------------------------------------------------------------------------------------
 // Diffusion Operator
 
-DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
+DiffusionOp::DiffusionOp(
+  PeleLM* a_pelelm, const int ncomp, const bool a_bounded_fields)
   : m_pelelm(a_pelelm), m_ncomp(ncomp)
 {
   BL_PROFILE("DiffusionOp::DiffusionOp()");
@@ -244,11 +246,11 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
 #endif
   m_scal_solve_op->setMaxOrder(m_mg_maxorder);
 
-  // Multi-component operators carry bounded fields (species mass fractions,
-  // auxiliary scalars): optionally keep the coarse/fine ghost values between
-  // the coarse value and the first fine value, which prevents the high-order
-  // coarse/fine stencil from driving them negative.
-  if (m_cf_limit != 0 && m_ncomp > 1) {
+  // Operators for bounded fields (species mass fractions, auxiliary
+  // scalars): optionally keep the coarse/fine ghost values between the coarse
+  // value and the first fine value, which prevents the high-order coarse/fine
+  // stencil from driving them negative.
+  if (m_cf_limit != 0 && a_bounded_fields) {
     const bool ok =
       enableCFLimiter(*m_scal_apply_op) && enableCFLimiter(*m_scal_solve_op);
     if (!ok) {
@@ -681,6 +683,7 @@ DiffusionOp::diffuse_scalar(
       const bool cf_on = cfLimiterOn(*m_scal_solve_op);
       cfLimiterCompute(*m_scal_solve_op, component);
       solve_once();
+      bool cf_converged = !cf_on;
       for (int pass = 1; cf_on && pass <= m_cf_limit_max_outer; ++pass) {
         const amrex::Long ndec = cfLimiterTighten(*m_scal_solve_op, component);
         if (m_mg_verbose > 0) {
@@ -690,9 +693,24 @@ DiffusionOp::diffuse_scalar(
                          << " ghost values\n";
         }
         if (ndec == 0) {
+          cf_converged = true;
           break;
         }
         solve_once();
+      }
+      // The last solve has not been checked: stop if its ghost values are
+      // still out of bounds rather than return them
+      if (!cf_converged) {
+        const amrex::Long ndec = cfLimiterTighten(*m_scal_solve_op, component);
+        if (ndec > 0) {
+          amrex::Abort(
+            "DiffusionOp: the coarse/fine limiter did not bound the " +
+            mg_variable +
+            " ghost values after diffusion.cf_limit_max_outer = " +
+            std::to_string(m_cf_limit_max_outer) + " re-solves (" +
+            std::to_string(ndec) +
+            " weights still decrease); increase diffusion.cf_limit_max_outer");
+        }
       }
     }
 
