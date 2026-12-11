@@ -1249,7 +1249,6 @@ DiffusionOp::computeDiffFluxes(
     amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> fluxes(
       finest_level + 1);
     amrex::Vector<amrex::MultiFab> component;
-    amrex::Vector<amrex::MultiFab> laps;
     amrex::Vector<amrex::MultiFab> boundary;
 
     // Allow for component specific LinOp BC
@@ -1298,9 +1297,6 @@ DiffusionOp::computeDiffFluxes(
         }
         amrex::Gpu::streamSynchronize();
       }
-      laps.emplace_back(
-        a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
-        amrex::MFInfo(), a_phi[lev]->Factory());
 #ifdef AMREX_USE_EB
       applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
@@ -1311,7 +1307,11 @@ DiffusionOp::computeDiffFluxes(
     }
 
     amrex::MLMG mlmg(applyOp());
-    mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
+    // The fluxes need the operator prepared (coefficients) and, on the fine
+    // levels, the coarse/fine boundary values of phi; getFluxes fills the
+    // other ghost cells itself. No apply: its result would be thrown away
+    applyOp().prepareForSolve();
+    mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
 #ifdef AMREX_USE_EB
     mlmg.getFluxes(
       fluxes, GetVecOfPtrs(component), amrex::MLMG::Location::FaceCentroid);
@@ -1416,7 +1416,6 @@ DiffusionOp::computeDiffFluxes(
       fluxes(finest_level + 1);
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> ebfluxes;
     amrex::Vector<amrex::MultiFab> component;
-    amrex::Vector<amrex::MultiFab> laps;
     amrex::Vector<amrex::MultiFab> boundary;
 
     // Allow for component specific LinOp BC
@@ -1447,9 +1446,6 @@ DiffusionOp::computeDiffFluxes(
         m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp, doZeroVisc, subBCRec,
           *a_bcoeff[lev], addTurbContrib);
-      laps.emplace_back(
-        a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
-        amrex::MFInfo(), a_phi[lev]->Factory());
       applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
       applyOp().setLevelBC(lev, &boundary[lev]);
@@ -1457,7 +1453,11 @@ DiffusionOp::computeDiffFluxes(
     }
 
     amrex::MLMG mlmg(applyOp());
-    mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
+    // The fluxes need the operator prepared (coefficients) and, on the fine
+    // levels, the coarse/fine boundary values of phi; getFluxes fills the
+    // other ghost cells itself. No apply: its result would be thrown away
+    applyOp().prepareForSolve();
+    mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
     mlmg.getFluxes(
       GetVecOfArrOfPtrs(fluxes), GetVecOfPtrs(component),
       amrex::MLMG::Location::FaceCentroid);
