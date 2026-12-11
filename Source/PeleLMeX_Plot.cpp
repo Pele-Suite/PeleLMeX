@@ -1552,13 +1552,14 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   ldata_p->press.setVal(0.0);
   ldata_p->gp.setVal(0.0);
 
-  ProbParm const* lprobparm = prob_parm_d;
+  // The uses of prob_parm below are on the host: the host copy, not
+  // prob_parm_d
 
   // If m_do_patch_flow_variables is set as true, call user-defined function to
   // patch flow variables
   if (m_do_patch_flow_variables) {
     ProblemSpecificFunctions::patchFlowVariables(
-      geom[a_lev], *lprobparm, ldata_p->state);
+      geom[a_lev], *prob_parm, ldata_p->state);
   }
 
   // Enforce rho and rhoH consistent with temperature and mixture
@@ -1566,7 +1567,7 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   // sum of Ys = 1 -> use N2 in the following if N2 is present
   auto const& state_ma = ldata_p->state.arrays();
   auto const* leosparm = eos_parms.device_parm();
-  const amrex::Real P_cgs = m2c::P(lprobparm->P_mean);
+  const amrex::Real P_cgs = m2c::P(prob_parm->P_mean);
 
   amrex::ParallelFor(
     ldata_p->state, [state_ma, P_cgs, eosparm = leosparm] AMREX_GPU_DEVICE(
