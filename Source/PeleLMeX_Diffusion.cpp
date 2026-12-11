@@ -24,7 +24,9 @@ DiffusionOp*
 PeleLM::getMCDiffusionOp(const int ncomp)
 {
   if (!m_mcdiffusion_op || m_mcdiffusion_op->m_ncomp != ncomp) {
-    m_mcdiffusion_op = std::make_unique<DiffusionOp>(this, ncomp);
+    // Species and auxiliary scalars: bounded fields
+    m_mcdiffusion_op =
+      std::make_unique<DiffusionOp>(this, ncomp, /*a_bounded_fields=*/true);
   }
   return m_mcdiffusion_op.get();
 }

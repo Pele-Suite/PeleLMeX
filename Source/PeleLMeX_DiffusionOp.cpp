@@ -4,6 +4,9 @@
 #include <AMReX_String.H>
 #include <AMReX_VisMF.H>
 #include <AMReX_GMRES_MLMG.H>
+#include <string>
+#include <type_traits>
+#include <utility>
 #ifdef AMREX_USE_HYPRE
 #include <AMReX_HypreMLABecLap.H>
 #endif
@@ -14,6 +17,85 @@
 #endif
 
 namespace {
+// MLCellLinOp's coarse/fine limiter (bound-preserving coarse/fine ghost
+// values: setCFLimiter, computeCFLimiter, tightenCFLimiter) is recent in
+// AMReX: detect it so that PeleLMeX still builds against an AMReX without it.
+template <typename Op, typename = void>
+struct HasCFLimiter : std::false_type
+{
+};
+template <typename Op>
+struct HasCFLimiter<
+  Op,
+  std::void_t<
+    decltype(std::declval<Op&>().setCFLimiter(true)),
+    decltype(std::declval<Op&>().hasCFLimiter()),
+    decltype(std::declval<Op&>().computeCFLimiter(
+      std::declval<const amrex::Vector<const amrex::MultiFab*>&>())),
+    decltype(std::declval<Op&>().tightenCFLimiter(
+      std::declval<const amrex::Vector<const amrex::MultiFab*>&>()))>>
+  : std::true_type
+{
+};
+
+// Turn the limiter on; returns false if the operator does not provide it.
+template <typename Op>
+bool
+enableCFLimiter(Op& a_op)
+{
+  if constexpr (HasCFLimiter<Op>::value) {
+    a_op.setCFLimiter(true);
+    return true;
+  } else {
+    amrex::ignore_unused(a_op);
+    return false;
+  }
+}
+
+template <typename Op>
+bool
+cfLimiterOn(const Op& a_op)
+{
+  if constexpr (HasCFLimiter<Op>::value) {
+    return a_op.hasCFLimiter();
+  } else {
+    amrex::ignore_unused(a_op);
+    return false;
+  }
+}
+
+// The operator holds the limiter weights, and only these calls change them.
+// Set them from a_sol: the largest that keep the coarse/fine ghost values of
+// a_sol between the coarse value and the first fine value.
+template <typename Op>
+void
+cfLimiterCompute(Op& a_op, const amrex::Vector<amrex::MultiFab>& a_sol)
+{
+  if constexpr (HasCFLimiter<Op>::value) {
+    if (a_op.hasCFLimiter()) {
+      a_op.computeCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
+    }
+  } else {
+    amrex::ignore_unused(a_op, a_sol);
+  }
+}
+
+// Decrease the weights where they do not bound the ghost values of a_sol;
+// returns the number decreased (0: the operator is unchanged).
+template <typename Op>
+amrex::Long
+cfLimiterTighten(Op& a_op, const amrex::Vector<amrex::MultiFab>& a_sol)
+{
+  if constexpr (HasCFLimiter<Op>::value) {
+    if (a_op.hasCFLimiter()) {
+      return a_op.tightenCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
+    }
+  } else {
+    amrex::ignore_unused(a_op, a_sol);
+  }
+  return 0;
+}
+
 // Map an input bottom_solver name onto MLMG's BottomSolver; aborts on an
 // unknown name so that typos are not silently ignored.
 amrex::MLMG::BottomSolver
@@ -99,7 +181,8 @@ setBottomSolver(
 //---------------------------------------------------------------------------------------
 // Diffusion Operator
 
-DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
+DiffusionOp::DiffusionOp(
+  PeleLM* a_pelelm, const int ncomp, const bool a_bounded_fields)
   : m_pelelm(a_pelelm), m_ncomp(ncomp)
 {
   BL_PROFILE("DiffusionOp::DiffusionOp()");
@@ -162,6 +245,20 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
     empty_factory, m_ncomp_solve);
 #endif
   m_scal_solve_op->setMaxOrder(m_mg_maxorder);
+
+  // Operators for bounded fields (species mass fractions, auxiliary
+  // scalars): optionally keep the coarse/fine ghost values between the coarse
+  // value and the first fine value, which prevents the high-order coarse/fine
+  // stencil from driving them negative.
+  if (m_cf_limit != 0 && a_bounded_fields) {
+    const bool ok =
+      enableCFLimiter(*m_scal_apply_op) && enableCFLimiter(*m_scal_solve_op);
+    if (!ok) {
+      amrex::Abort(
+        "diffusion.cf_limit requires an AMReX with "
+        "MLCellLinOp::setCFLimiter");
+    }
+  }
 
   // Gradient op. : scalar/coefficient already preset
 #ifdef AMREX_USE_EB
@@ -483,6 +580,57 @@ DiffusionOp::diffuse_scalar(
     const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
     amrex::ignore_unused(use_composite); // EB builds without hypre
 
+    // One linear solve with the limiter weights the operator holds
+    auto solve_once = [&]() {
+      if (m_use_gmres) {
+        // GMRES preconditioned by MLMG, e.g. for stretched meshes with AMR
+        amrex::GMRESMLMG gmsolver(mlmg);
+        gmsolver.setVerbose(m_mg_verbose);
+        gmsolver.setMaxIters(max_iter);
+        gmsolver.setPrecondNumIters(m_gmres_precond_iters);
+        gmsolver.solve(
+          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol,
+          m_mg_atol);
+        if (m_mg_verbose > 0) {
+          amrex::Print() << "GMRES(MLMG): " << mg_variable
+                         << " diffusion: " << gmsolver.getNumIters()
+                         << " iterations, residual "
+                         << gmsolver.getResidualNorm() << "\n";
+        }
+        if (gmsolver.getGMRES().getStatus() != 0) {
+          amrex::Abort(
+            "GMRES(MLMG) for " + mg_variable + " diffusion failed to converge");
+        }
+        mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
+      } else if (!m_pelelm->m_mlmg_fail_plt_residuals) {
+        mlmg.solve(
+          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol,
+          m_mg_atol);
+      } else {
+        mlmg.setThrowException(true);
+        mlmg.setConvergenceNormType(amrex::MLMGNormType::bnorm);
+
+        try {
+          mlmg.solve(
+            GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol,
+            m_mg_atol);
+        } catch (const std::exception& e) {
+          amrex::Print() << "\n"
+                         << "  *** " << mg_variable
+                         << " diffusion MLMG solve failed (non-EB)! ***\n"
+                         << "  Error: " << e.what() << "\n"
+                         << "  Dumping residuals for debugging...\n";
+          const std::string m_solver_type =
+            amrex::toLower(mg_variable + "_diffusion");
+          m_pelelm->WriteMLMGResidual(
+            mlmg, GetVecOfPtrs(component), GetVecOfConstPtrs(rhs),
+            m_solver_type, m_pelelm->m_nstep);
+
+          amrex::Abort("MLMG solve for scalar diffusion failed");
+        }
+      }
+    };
+
     // Solve
 #ifdef AMREX_USE_HYPRE
     if (use_composite) {
@@ -528,49 +676,41 @@ DiffusionOp::diffuse_scalar(
         GetVecOfConstPtrs(rhs0), max_iter, comp, mg_variable, mlmg);
     } else
 #endif
-      if (m_use_gmres) {
-      // GMRES preconditioned by MLMG, e.g. for stretched meshes with AMR
-      amrex::GMRESMLMG gmsolver(mlmg);
-      gmsolver.setVerbose(m_mg_verbose);
-      gmsolver.setMaxIters(max_iter);
-      gmsolver.setPrecondNumIters(m_gmres_precond_iters);
-      gmsolver.solve(
-        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol, m_mg_atol);
-      if (m_mg_verbose > 0) {
-        amrex::Print() << "GMRES(MLMG): " << mg_variable
-                       << " diffusion: " << gmsolver.getNumIters()
-                       << " iterations, residual " << gmsolver.getResidualNorm()
-                       << "\n";
+    {
+      // Coarse/fine limiter (diffusion.cf_limit): weights from the initial
+      // solution, then tighten them from the solution and re-solve until
+      // they bound its ghost values.  getFluxes below uses the final weights.
+      const bool cf_on = cfLimiterOn(*m_scal_solve_op);
+      cfLimiterCompute(*m_scal_solve_op, component);
+      solve_once();
+      bool cf_converged = !cf_on;
+      for (int pass = 1; cf_on && pass <= m_cf_limit_max_outer; ++pass) {
+        const amrex::Long ndec = cfLimiterTighten(*m_scal_solve_op, component);
+        if (m_mg_verbose > 0) {
+          amrex::Print() << "MLMG: " << mg_variable
+                         << " coarse/fine limiter pass " << pass
+                         << ", weights decreased at " << ndec
+                         << " ghost values\n";
+        }
+        if (ndec == 0) {
+          cf_converged = true;
+          break;
+        }
+        solve_once();
       }
-      if (gmsolver.getGMRES().getStatus() != 0) {
-        amrex::Abort(
-          "GMRES(MLMG) for " + mg_variable + " diffusion failed to converge");
-      }
-      mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
-    } else if (!m_pelelm->m_mlmg_fail_plt_residuals) {
-      mlmg.solve(
-        GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol, m_mg_atol);
-    } else {
-      mlmg.setThrowException(true);
-      mlmg.setConvergenceNormType(amrex::MLMGNormType::bnorm);
-
-      try {
-        mlmg.solve(
-          GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_mg_rtol,
-          m_mg_atol);
-      } catch (const std::exception& e) {
-        amrex::Print() << "\n"
-                       << "  *** " << mg_variable
-                       << " diffusion MLMG solve failed (non-EB)! ***\n"
-                       << "  Error: " << e.what() << "\n"
-                       << "  Dumping residuals for debugging...\n";
-        const std::string m_solver_type =
-          amrex::toLower(mg_variable + "_diffusion");
-        m_pelelm->WriteMLMGResidual(
-          mlmg, GetVecOfPtrs(component), GetVecOfConstPtrs(rhs), m_solver_type,
-          m_pelelm->m_nstep);
-
-        amrex::Abort("MLMG solve for scalar diffusion failed");
+      // The last solve has not been checked: stop if its ghost values are
+      // still out of bounds rather than return them
+      if (!cf_converged) {
+        const amrex::Long ndec = cfLimiterTighten(*m_scal_solve_op, component);
+        if (ndec > 0) {
+          amrex::Abort(
+            "DiffusionOp: the coarse/fine limiter did not bound the " +
+            mg_variable +
+            " ghost values after diffusion.cf_limit_max_outer = " +
+            std::to_string(m_cf_limit_max_outer) + " re-solves (" +
+            std::to_string(ndec) +
+            " weights still decrease); increase diffusion.cf_limit_max_outer");
+        }
       }
     }
 
@@ -1182,6 +1322,8 @@ DiffusionOp::computeDiffLap(
       m_scal_apply_op->setLevelBC(lev, &component[lev]);
     }
 
+    // Limiter weights from the field the operator is applied to
+    cfLimiterCompute(*m_scal_apply_op, component);
     amrex::MLMG mlmg(*m_scal_apply_op);
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
 
@@ -1337,6 +1479,8 @@ DiffusionOp::computeDiffFluxes(
       m_scal_apply_op->setLevelBC(lev, &boundary[lev]);
     }
 
+    // Limiter weights from the field the operator is applied to
+    cfLimiterCompute(*m_scal_apply_op, component);
     amrex::MLMG mlmg(*m_scal_apply_op);
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
 #ifdef AMREX_USE_EB
@@ -1483,6 +1627,8 @@ DiffusionOp::computeDiffFluxes(
       m_scal_apply_op->setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
     }
 
+    // Limiter weights from the field the operator is applied to
+    cfLimiterCompute(*m_scal_apply_op, component);
     amrex::MLMG mlmg(*m_scal_apply_op);
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
     mlmg.getFluxes(
@@ -1626,6 +1772,12 @@ DiffusionOp::readParameters()
   pp.query("hypre_namespace", m_hypre_namespace);
   pp.query("mg_max_coarsening_level", m_mg_max_coarsening_level);
   pp.query("max_order", m_mg_maxorder);
+  pp.query("cf_limit", m_cf_limit);
+  pp.query("cf_limit_max_outer", m_cf_limit_max_outer);
+#ifdef AMREX_USE_EB
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    m_cf_limit == 0, "diffusion.cf_limit is not supported with EB");
+#endif
   pp.query("use_gmres", m_use_gmres);
   pp.query("use_mlhypre", m_use_mlhypre);
   pp.query("mlhypre_prefix", m_mlhypre_prefix);
@@ -1648,6 +1800,11 @@ DiffusionOp::readParameters()
   AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     !(m_use_mlhypre && m_use_gmres),
     "diffusion.use_mlhypre and diffusion.use_gmres are exclusive");
+  // HypreMLABecLap solves without MLMG, so its fluxes would not match the
+  // limited MLMG operators
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    !m_use_mlhypre || m_cf_limit == 0,
+    "diffusion.cf_limit is not supported with diffusion.use_mlhypre");
   if (m_use_mlhypre && m_mg_maxorder > 3) {
     // HypreMLABecLap uses order-3 boundary stencils; the MLMG operators
     // used for the fluxes and the deltaT residuals must match

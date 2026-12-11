@@ -698,6 +698,8 @@ Linear solvers are a key component of PeleLMeX algorithm, separate controls are 
     diffusion.mg_max_coarsening_level = 0     # [OPT, DEF=100] Maximum number of MG levels (0: the bottom solver solves level 0)
     diffusion.multigrid_type = geometric      # [OPT, DEF=geometric] geometric, algebraic or hybrid (AMReX's AlgMG on level 0)
     diffusion.max_order = 4                   # [OPT, DEF=4] Order of the boundary stencils
+    diffusion.cf_limit = 0                    # [OPT, DEF=0] Bound-preserving coarse/fine limiter for the species and auxiliary scalar diffusion
+    diffusion.cf_limit_max_outer = 10         # [OPT, DEF=10] Maximum re-solves of the coarse/fine limiter per solve
     diffusion.use_gmres = 0                   # [OPT, DEF=0] Solve with GMRES preconditioned by MLMG
     diffusion.gmres_precond_iters = 1         # [OPT, DEF=1] MLMG cycles per GMRES iteration
     diffusion.use_mlhypre = 0                 # [OPT, DEF=0] Composite (all AMR levels) solve with AMReX's HypreMLABecLap
@@ -718,6 +720,31 @@ Linear solvers are a key component of PeleLMeX algorithm, separate controls are 
     tensor_diffusion.mlhypre_reuse_setup = 1  # [OPT, DEF=1] Reuse the solver setup: 0 never, 1 within a solve, 2 also across solves
     tensor_diffusion.mlhypre_max_outer = 50   # [OPT, DEF=50] Maximum outer iterations of the lagged cross-component terms
     tensor_diffusion.mlhypre_outer_rtol = 1e-11 # [OPT, DEF=rtol] Relative tolerance of the outer iterations (the change of the velocity)
+
+Coarse/fine limiter
+^^^^^^^^^^^^^^^^^^^
+
+With ``diffusion.max_order`` > 2, the ghost value of the fine level at a
+coarse/fine face is extrapolated through the coarse value and up to three fine
+cells.  Next to a steep fine profile (e.g., a flame front or a spark kernel two
+or three fine cells inside the coarse/fine face) the extrapolation overshoots,
+the face flux drains coarse cells that hold almost none of a species, and the
+mass fraction turns negative there.  This can grow from step to step until the
+chemistry integration fails.  ``diffusion.cf_limit = 1`` turns on AMReX's
+bound-preserving limiter (``MLCellLinOp::setCFLimiter``) for the species and
+auxiliary scalar diffusion: each coarse/fine ghost value is kept between the
+coarse value and the first fine value by blending the high-order ghost value
+with the linear one.  The blending weights are computed from the initial
+solution of each diffusion solve; where the profile is smooth the limiter is
+inactive and the solution is unchanged.  Where it acts, PeleLMeX tightens the
+weights from the solution and re-solves (at most
+``diffusion.cf_limit_max_outer`` times) until the bound holds for the solution;
+the diffusion fluxes use the final weights.  If the bound still does not hold
+after the last re-solve, the run stops with an error asking for a larger
+``diffusion.cf_limit_max_outer``.  The explicit diffusion terms use
+weights computed from the field they are evaluated on.  The enthalpy and
+velocity diffusion are not limited.  Not available with EB or
+``diffusion.use_mlhypre``.
 
 Hypre support
 ^^^^^^^^^^^^^

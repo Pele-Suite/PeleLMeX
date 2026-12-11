@@ -22,7 +22,9 @@ class DiffusionOp
 public:
   // Methods
 
-  DiffusionOp(PeleLM* a_pelelm, int ncomp = 1);
+  // a_bounded_fields: the operator diffuses bounded fields (species,
+  // auxiliary scalars), to which diffusion.cf_limit applies
+  DiffusionOp(PeleLM* a_pelelm, int ncomp = 1, bool a_bounded_fields = false);
 
   // a_label names the solved variable in the solver output; "Species" and
   // "Temperature" also select the debug max_iter limits of that solve
@@ -170,6 +172,10 @@ public:
   int m_mg_max_fmg_iter = 0;
   int m_mg_max_coarsening_level = 100;
   int m_mg_maxorder = 4;
+  // Bound-preserving coarse/fine limiter on the multi-component (species,
+  // auxiliary scalar) operators: AMReX MLCellLinOp::setCFLimiter
+  int m_cf_limit = 0;
+  int m_cf_limit_max_outer = 10;
 
   int m_num_pre_smooth = 2;
   int m_num_post_smooth = 2;
