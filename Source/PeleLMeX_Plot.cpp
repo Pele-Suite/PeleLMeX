@@ -1552,7 +1552,9 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   ldata_p->press.setVal(0.0);
   ldata_p->gp.setVal(0.0);
 
-  ProbParm const* lprobparm = prob_parm_d;
+  // The host copy: both uses below are on the host (the device copy,
+  // prob_parm_d, cannot be read there on GPU builds)
+  ProbParm const* lprobparm = prob_parm;
 
   // If m_do_patch_flow_variables is set as true, call user-defined function to
   // patch flow variables
