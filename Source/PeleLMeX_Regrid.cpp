@@ -429,7 +429,7 @@ PeleLM::MakeNewLevelFromCoarse(
 
   // DiffusionOp will be recreated
   m_diffusion_op.reset();
-  m_mcdiffusion_op.reset();
+  m_mcdiffusion_op.clear();
   m_diffusionTensor_op.reset();
 
   // Trigger MacProj and NodalProj reset
@@ -561,7 +561,7 @@ PeleLM::RemakeLevel(
 
   // DiffusionOp will be recreated
   m_diffusion_op.reset();
-  m_mcdiffusion_op.reset();
+  m_mcdiffusion_op.clear();
   m_diffusionTensor_op.reset();
 
   // Trigger MacProj and NodalProj reset
@@ -594,7 +594,7 @@ PeleLM::ClearLevel(const int lev)
   m_dmapChem[lev].reset();
   m_factory[lev].reset();
   m_diffusion_op.reset();
-  m_mcdiffusion_op.reset();
+  m_mcdiffusion_op.clear();
   m_diffusionTensor_op.reset();
   macproj.reset();
   m_nodalproj.reset();

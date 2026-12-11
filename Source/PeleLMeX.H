@@ -3,6 +3,7 @@
 
 // PeleLMeX includes
 #include <limits>
+#include <map>
 
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
@@ -2580,7 +2581,8 @@ public:
   //-----------------------------------------------------------------------------
   // Linear Solvers
   std::unique_ptr<DiffusionOp> m_diffusion_op;
-  std::unique_ptr<DiffusionOp> m_mcdiffusion_op;
+  // Multi-component diffusion operators, by number of components
+  std::map<int, std::unique_ptr<DiffusionOp>> m_mcdiffusion_op;
   std::unique_ptr<DiffusionTensorOp> m_diffusionTensor_op;
   std::unique_ptr<Hydro::MacProjector> macproj;
   int m_macProjNeedReset{0};

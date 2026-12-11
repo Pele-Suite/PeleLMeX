@@ -23,10 +23,13 @@ PeleLM::getDiffusionOp()
 DiffusionOp*
 PeleLM::getMCDiffusionOp(const int ncomp)
 {
-  if (!m_mcdiffusion_op || m_mcdiffusion_op->m_ncomp != ncomp) {
-    m_mcdiffusion_op = std::make_unique<DiffusionOp>(this, ncomp);
+  // One operator per size: the species and auxiliary solves alternate, and
+  // a single cached operator was rebuilt at each switch
+  auto& op = m_mcdiffusion_op[ncomp];
+  if (!op) {
+    op = std::make_unique<DiffusionOp>(this, ncomp);
   }
-  return m_mcdiffusion_op.get();
+  return op.get();
 }
 
 DiffusionTensorOp*
