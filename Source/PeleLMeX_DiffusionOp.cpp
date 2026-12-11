@@ -163,24 +163,28 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
 #endif
   m_scal_solve_op->setMaxOrder(m_mg_maxorder);
 
-  // Gradient op. : scalar/coefficient already preset
+  // Gradient op.: computeGradient takes one component, so only a
+  // single-component DiffusionOp needs one (the species op would hold
+  // NUM_SPECIES face coefficients for nothing)
+  if (m_ncomp == 1) {
 #ifdef AMREX_USE_EB
-  m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, m_ncomp);
+    m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
+      m_pelelm->Geom(0, m_pelelm->finestLevel()),
+      m_pelelm->boxArray(0, m_pelelm->finestLevel()),
+      m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
+      ebfactVec, m_ncomp);
 #else
-  m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, m_ncomp);
+    m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
+      m_pelelm->Geom(0, m_pelelm->finestLevel()),
+      m_pelelm->boxArray(0, m_pelelm->finestLevel()),
+      m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
+      empty_factory, m_ncomp);
 #endif
-  m_gradient_op->setMaxOrder(m_mg_maxorder);
-  m_gradient_op->setScalars(0.0, 1.0);
-  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
-    m_gradient_op->setBCoeffs(lev, -1.0);
+    m_gradient_op->setMaxOrder(m_mg_maxorder);
+    m_gradient_op->setScalars(0.0, 1.0);
+    for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
+      m_gradient_op->setBCoeffs(lev, -1.0);
+    }
   }
 }
 
@@ -320,7 +324,14 @@ DiffusionOp::diffuse_scalar(
     amrex::Vector<amrex::MultiFab> component;
     amrex::Vector<amrex::MultiFab> rhs;
     amrex::Vector<amrex::MultiFab> boundary;
-    // Face diffusivities of all levels (the composite hypre solve needs them)
+    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
+    // solves (alpha = 0, e.g. the plasma electric field, which can be
+    // singular and have beta < 0) stay with MLMG
+    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
+    amrex::ignore_unused(use_composite); // EB builds without hypre
+    // Face diffusivities of all levels: the composite hypre solve reads them
+    // after the level loop; otherwise each level's are freed once the
+    // operator has copied them (setBCoeffs)
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> bcoeff_lev(
       finest_level + 1);
 
@@ -373,6 +384,9 @@ DiffusionOp::diffuse_scalar(
 #else
         m_scal_solve_op->setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
 #endif
+        if (!use_composite) {
+          bcoeff_lev[lev] = {};
+        }
       } else {
         m_scal_solve_op->setBCoeffs(lev, 1.0);
       }
@@ -476,12 +490,6 @@ DiffusionOp::diffuse_scalar(
 
     mlmg.setPreSmooth(m_num_pre_smooth);
     mlmg.setPostSmooth(m_num_post_smooth);
-
-    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
-    // solves (alpha = 0, e.g. the plasma electric field, which can be
-    // singular and have beta < 0) stay with MLMG
-    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
-    amrex::ignore_unused(use_composite); // EB builds without hypre
 
     // Solve
 #ifdef AMREX_USE_HYPRE
@@ -739,7 +747,13 @@ DiffusionOp::diffuse_scalar(
     amrex::Vector<amrex::MultiFab> component;
     amrex::Vector<amrex::MultiFab> rhs;
     amrex::Vector<amrex::MultiFab> boundary;
-    // Face diffusivities of all levels (the composite hypre solve needs them)
+    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
+    // solves stay with MLMG (see the other overload)
+    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
+    amrex::ignore_unused(use_composite); // EB builds without hypre
+    // Face diffusivities of all levels: the composite hypre solve reads them
+    // after the level loop; otherwise each level's are freed once the
+    // operator has copied them (setBCoeffs)
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> bcoeff_lev(
       finest_level + 1);
 
@@ -769,6 +783,9 @@ DiffusionOp::diffuse_scalar(
         m_scal_solve_op->setBCoeffs(
           lev, GetArrOfConstPtrs(bcoeff_lev[lev]),
           amrex::MLMG::Location::FaceCentroid);
+        if (!use_composite) {
+          bcoeff_lev[lev] = {};
+        }
       } else {
         m_scal_solve_op->setBCoeffs(lev, 1.0);
       }
@@ -860,11 +877,6 @@ DiffusionOp::diffuse_scalar(
 
     mlmg.setPreSmooth(m_num_pre_smooth);
     mlmg.setPostSmooth(m_num_post_smooth);
-
-    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
-    // solves stay with MLMG (see the other overload)
-    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
-    amrex::ignore_unused(use_composite); // EB builds without hypre
 
     // Solve
 #ifdef AMREX_USE_HYPRE
@@ -1509,6 +1521,8 @@ DiffusionOp::computeGradient(
   const int comp) const
 {
   BL_PROFILE("DiffusionOp::computeGradient()");
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    m_gradient_op, "DiffusionOp::computeGradient: single-component op only");
 
   // Do I need the Laplacian out ?
   const int need_laplacian = (a_laps.empty()) ? 0 : 1;

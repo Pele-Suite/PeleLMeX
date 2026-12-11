@@ -865,9 +865,10 @@ PeleLM::addWbarTerm(
     const auto& ba = grids[lev];
     const auto& factory = Factory(lev);
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+      // Wbar is one field: computeGradient fills component 0 only
       gradWbar[lev][idim].define(
         amrex::convert(ba, amrex::IntVect::TheDimensionVector(idim)), dmap[lev],
-        NUM_SPECIES, nGrow, amrex::MFInfo(), factory);
+        1, nGrow, amrex::MFInfo(), factory);
       gradWbar[lev][idim].setVal(0.0);
     }
   }

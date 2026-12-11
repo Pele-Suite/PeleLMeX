@@ -156,6 +156,12 @@ PeleLM::getVelForces(
       });
     amrex::Gpu::streamSynchronize();
   }
+
+  // The half-time level data was built for this call only: free it rather
+  // than keep a whole LevelData of this level for the rest of the run
+  if (a_time == AmrHalfTime) {
+    m_leveldata_floating.reset();
+  }
 }
 
 void
