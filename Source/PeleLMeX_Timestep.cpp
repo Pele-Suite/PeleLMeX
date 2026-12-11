@@ -139,12 +139,8 @@ PeleLM::estConvectiveDt(const TimeStamp a_time)
     amrex::Real estdt_lev = 1.0e200;
 
     //----------------------------------------------------------------
-    // Get max velocity. Read it before getVelForces: for AmrHalfTime the
-    // level data is built per call and freed there.
+    // Get level data ptr
     auto* ldata_p = getLevelDataPtr(lev, a_time);
-    amrex::Vector<amrex::Real> u_max(AMREX_SPACEDIM);
-    u_max =
-      ldata_p->state.norm0({AMREX_D_DECL(VELX, VELY, VELZ)}, 0, true, true);
 
     auto const dx = geom[lev].CellSizeArray();
 
@@ -162,6 +158,11 @@ PeleLM::estConvectiveDt(const TimeStamp a_time)
     // Get max forces
     amrex::Vector<amrex::Real> f_max(AMREX_SPACEDIM);
     f_max = velForces.norm0({AMREX_D_DECL(0, 1, 2)}, 0, true, true);
+
+    // Get max velocity
+    amrex::Vector<amrex::Real> u_max(AMREX_SPACEDIM);
+    u_max =
+      ldata_p->state.norm0({AMREX_D_DECL(VELX, VELY, VELZ)}, 0, true, true);
 
     //----------------------------------------------------------------
     // Under mesh mapping, physical cell size in direction i is

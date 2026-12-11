@@ -163,28 +163,25 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
 #endif
   m_scal_solve_op->setMaxOrder(m_mg_maxorder);
 
-  // Gradient op.: computeGradient takes one component, so only a
-  // single-component DiffusionOp needs one (the species op would hold
-  // NUM_SPECIES face coefficients for nothing)
-  if (m_ncomp == 1) {
+  // Gradient op.: computeGradient works on one component (a single-component
+  // phi), so one component whatever m_ncomp; scalar/coefficient preset
 #ifdef AMREX_USE_EB
-    m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
-      m_pelelm->Geom(0, m_pelelm->finestLevel()),
-      m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-      m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-      ebfactVec, m_ncomp);
+  m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
+    m_pelelm->Geom(0, m_pelelm->finestLevel()),
+    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
+    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
+    ebfactVec, 1);
 #else
-    m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
-      m_pelelm->Geom(0, m_pelelm->finestLevel()),
-      m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-      m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-      empty_factory, m_ncomp);
+  m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
+    m_pelelm->Geom(0, m_pelelm->finestLevel()),
+    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
+    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
+    empty_factory, 1);
 #endif
-    m_gradient_op->setMaxOrder(m_mg_maxorder);
-    m_gradient_op->setScalars(0.0, 1.0);
-    for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
-      m_gradient_op->setBCoeffs(lev, -1.0);
-    }
+  m_gradient_op->setMaxOrder(m_mg_maxorder);
+  m_gradient_op->setScalars(0.0, 1.0);
+  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
+    m_gradient_op->setBCoeffs(lev, -1.0);
   }
 }
 
@@ -1519,8 +1516,6 @@ DiffusionOp::computeGradient(
   const int comp) const
 {
   BL_PROFILE("DiffusionOp::computeGradient()");
-  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
-    m_gradient_op, "DiffusionOp::computeGradient: single-component op only");
 
   // Do I need the Laplacian out ?
   const int need_laplacian = (a_laps.empty()) ? 0 : 1;

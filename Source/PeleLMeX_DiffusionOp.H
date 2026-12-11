@@ -143,8 +143,7 @@ public:
   // Scalar diffusion solve operator
   std::unique_ptr<amrex::MLEBABecLap> m_scal_solve_op;
 
-  // Poisson-like operator for gradients: built only for a single-component
-  // op (computeGradient takes one component: call it on getDiffusionOp())
+  // Poisson-like operator for gradients
   std::unique_ptr<amrex::MLEBABecLap> m_gradient_op;
 #else
   // Scalar diffusion apply operator
@@ -153,8 +152,7 @@ public:
   // Scalar diffusion solve operator
   std::unique_ptr<amrex::MLABecLaplacian> m_scal_solve_op;
 
-  // Poisson-like operator for gradients: built only for a single-component
-  // op (computeGradient takes one component: call it on getDiffusionOp())
+  // Poisson-like operator for gradients
   std::unique_ptr<amrex::MLABecLaplacian> m_gradient_op;
 #endif
 

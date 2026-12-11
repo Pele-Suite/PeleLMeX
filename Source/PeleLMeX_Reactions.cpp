@@ -324,7 +324,7 @@ PeleLM::advanceChemistryBAChem(
 
   // Set the reaction term
   auto const& state_o_ma = ldataOld_p->state.const_arrays();
-  auto const& state_n_ma = ldataNew_p->state.arrays();
+  auto const& state_n_ma = ldataNew_p->state.const_arrays();
   auto const& extF_ma = a_extForcing.const_arrays();
   auto const& rhoYdot_ma = ldataR_p->I_R.arrays();
   const amrex::Real dt_inv = 1.0 / a_dt;
