@@ -302,7 +302,10 @@ With ``peleLM.max_step_retries > 0``, PeleLMeX checks the chemistry
 integration of every SDC iteration on every level.  A step fails if CVODE
 fails in a cell (``cvode.abort_on_failure`` is then set to ``0`` unless given,
 so that CVODE flags the cell instead of aborting the run) or if a mass fraction
-is below ``-peleLM.step_reject_negY`` after the integration.  The failed cells
+is below ``-peleLM.step_reject_negY`` after the integration (not checked with
+the manifold EOS, whose variables are not mass fractions).  Cells covered by a
+finer level are not checked, and a CVODE failure during the initial projection
+stops the run.  The failed cells
 are reported (``CHEMFAIL`` lines), the state goes back to the start of the step
 and the step is redone with ``dt * peleLM.step_retry_factor``.  After
 ``max_step_retries`` failed retries the run aborts.  The following steps grow dt

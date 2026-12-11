@@ -2434,7 +2434,7 @@ public:
   amrex::Real m_step_reject_negY = 1.0e-3;
   bool m_step_failed = false;
   amrex::Real m_dt_retry = -1.0;
-  bool checkChemistryFailure(int lev);
+  bool checkChemistryFailure(int lev, bool a_check_negY = true);
   void advanceWithRetries();
   // Reaction forcing of the first SDC iteration (see extrapolateIR):
   // 0: previous step's I_R; 1: linear extrapolation from the last two steps;
