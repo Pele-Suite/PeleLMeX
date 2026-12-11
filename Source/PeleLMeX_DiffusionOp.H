@@ -137,24 +137,34 @@ public:
   PeleLM* m_pelelm;
 
 #ifdef AMREX_USE_EB
-  // Scalar diffusion apply operator
-  std::unique_ptr<amrex::MLEBABecLap> m_scal_apply_op;
-
-  // Scalar diffusion solve operator
-  std::unique_ptr<amrex::MLEBABecLap> m_scal_solve_op;
-
-  // Poisson-like operator for gradients
-  std::unique_ptr<amrex::MLEBABecLap> m_gradient_op;
+  using ScalOp = amrex::MLEBABecLap;
 #else
-  // Scalar diffusion apply operator
-  std::unique_ptr<amrex::MLABecLaplacian> m_scal_apply_op;
+  using ScalOp = amrex::MLABecLaplacian;
+#endif
+  // Scalar diffusion apply operator (no coarsening). Null when the solve
+  // operator serves for the applies too: see applyOp
+  std::unique_ptr<ScalOp> m_scal_apply_op;
 
   // Scalar diffusion solve operator
-  std::unique_ptr<amrex::MLABecLaplacian> m_scal_solve_op;
+  std::unique_ptr<ScalOp> m_scal_solve_op;
 
-  // Poisson-like operator for gradients
-  std::unique_ptr<amrex::MLABecLaplacian> m_gradient_op;
-#endif
+  // Poisson-like operator for gradients, built on first use
+  mutable std::unique_ptr<ScalOp> m_gradient_op;
+
+  [[nodiscard]] std::unique_ptr<ScalOp>
+  makeOp(const amrex::LPInfo& a_info, int a_ncomp) const;
+
+  // The operator for applies (fluxes, Laplacians). A multi-component
+  // operator solving all its components at once uses its solve operator:
+  // an apply sets every coefficient it reads and uses only the first
+  // multigrid level, which both operators share; a second operator would
+  // hold the NUM_SPECIES x AMREX_SPACEDIM face coefficients twice. The
+  // 1-component operator keeps its own, as the EB Dirichlet data it may be
+  // given (temperature) persist in an operator.
+  ScalOp& applyOp()
+  {
+    return m_scal_apply_op ? *m_scal_apply_op : *m_scal_solve_op;
+  }
 
   int m_ncomp = 1;
 

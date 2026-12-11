@@ -121,68 +121,34 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
   amrex::LPInfo info_apply;
   info_apply.setMaxCoarseningLevel(0);
 
+  m_scal_solve_op = makeOp(info_solve, m_ncomp_solve);
+  // A multi-component operator solving all its components at once applies
+  // with its solve operator (see applyOp)
+  if (m_ncomp == 1 || m_ncomp_solve != m_ncomp) {
+    m_scal_apply_op = makeOp(info_apply, m_ncomp);
+  }
+}
+
+std::unique_ptr<DiffusionOp::ScalOp>
+DiffusionOp::makeOp(const amrex::LPInfo& a_info, const int a_ncomp) const
+{
+  const int finest_level = m_pelelm->finestLevel();
 #ifdef AMREX_USE_EB
-  // Get vector of EB Factory
   amrex::Vector<amrex::EBFArrayBoxFactory const*> ebfactVec;
-  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
+  for (int lev = 0; lev <= finest_level; ++lev) {
     ebfactVec.push_back(&(m_pelelm->EBFactory(lev)));
   }
-#endif
-
-  // Scalar apply op.
-#ifdef AMREX_USE_EB
-  m_scal_apply_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, m_ncomp);
+  auto op = std::make_unique<ScalOp>(
+    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
+    m_pelelm->DistributionMap(0, finest_level), a_info, ebfactVec, a_ncomp);
 #else
-  const amrex::Vector<amrex::FabFactory<amrex::FArrayBox> const*>&
-    empty_factory = {};
-  m_scal_apply_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, m_ncomp);
+  auto op = std::make_unique<ScalOp>(
+    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
+    m_pelelm->DistributionMap(0, finest_level), a_info,
+    amrex::Vector<amrex::FabFactory<amrex::FArrayBox> const*>{}, a_ncomp);
 #endif
-  m_scal_apply_op->setMaxOrder(m_mg_maxorder);
-
-  // Scalar solve op.
-#ifdef AMREX_USE_EB
-  m_scal_solve_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_solve,
-    ebfactVec, m_ncomp_solve);
-#else
-  m_scal_solve_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_solve,
-    empty_factory, m_ncomp_solve);
-#endif
-  m_scal_solve_op->setMaxOrder(m_mg_maxorder);
-
-  // Gradient op.: computeGradient works on one component (a single-component
-  // phi), so one component whatever m_ncomp; scalar/coefficient preset
-#ifdef AMREX_USE_EB
-  m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, 1);
-#else
-  m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, 1);
-#endif
-  m_gradient_op->setMaxOrder(m_mg_maxorder);
-  m_gradient_op->setScalars(0.0, 1.0);
-  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
-    m_gradient_op->setBCoeffs(lev, -1.0);
-  }
+  op->setMaxOrder(m_mg_maxorder);
+  return op;
 }
 
 void
@@ -1136,7 +1102,7 @@ DiffusionOp::computeDiffLap(
   // Set scalars \alpha & \beta
   amrex::Real alpha = 0.0;
   amrex::Real beta = -1.0;
-  m_scal_apply_op->setScalars(alpha, beta);
+  applyOp().setScalars(alpha, beta);
 
   for (int comp = 0; comp < ncomp; comp += m_ncomp) {
 
@@ -1145,7 +1111,7 @@ DiffusionOp::computeDiffLap(
     amrex::Vector<amrex::MultiFab> component;
 
     // Allow for component specific LinOp BC
-    m_scal_apply_op->setDomainBC(
+    applyOp().setDomainBC(
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::low, a_bcrec[comp]),
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::high, a_bcrec[comp]));
 
@@ -1181,15 +1147,15 @@ DiffusionOp::computeDiffLap(
       }
 
 #ifdef AMREX_USE_EB
-      m_scal_apply_op->setBCoeffs(
+      applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
 #else
-      m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
+      applyOp().setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
 #endif
-      m_scal_apply_op->setLevelBC(lev, &component[lev]);
+      applyOp().setLevelBC(lev, &component[lev]);
     }
 
-    amrex::MLMG mlmg(*m_scal_apply_op);
+    amrex::MLMG mlmg(applyOp());
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
 
     // Under mesh mapping the applied operator produces J . (physical laps).
@@ -1274,7 +1240,7 @@ DiffusionOp::computeDiffFluxes(
   // Set scalars \alpha & \beta
   constexpr amrex::Real alpha = 0.0;
   constexpr amrex::Real beta = -1.0;
-  m_scal_apply_op->setScalars(alpha, beta);
+  applyOp().setScalars(alpha, beta);
 
   // Get fluxes on a m_ncomp component(s) basis
   for (int comp = 0; comp < ncomp; comp += m_ncomp) {
@@ -1287,7 +1253,7 @@ DiffusionOp::computeDiffFluxes(
     amrex::Vector<amrex::MultiFab> boundary;
 
     // Allow for component specific LinOp BC
-    m_scal_apply_op->setDomainBC(
+    applyOp().setDomainBC(
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::low, a_bcrec[comp]),
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::high, a_bcrec[comp]));
 
@@ -1336,15 +1302,15 @@ DiffusionOp::computeDiffFluxes(
         a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
         amrex::MFInfo(), a_phi[lev]->Factory());
 #ifdef AMREX_USE_EB
-      m_scal_apply_op->setBCoeffs(
+      applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
 #else
-      m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
+      applyOp().setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
 #endif
-      m_scal_apply_op->setLevelBC(lev, &boundary[lev]);
+      applyOp().setLevelBC(lev, &boundary[lev]);
     }
 
-    amrex::MLMG mlmg(*m_scal_apply_op);
+    amrex::MLMG mlmg(applyOp());
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
 #ifdef AMREX_USE_EB
     mlmg.getFluxes(
@@ -1439,7 +1405,7 @@ DiffusionOp::computeDiffFluxes(
   // Set scalars \alpha & \beta
   constexpr amrex::Real alpha = 0.0;
   constexpr amrex::Real beta = -1.0;
-  m_scal_apply_op->setScalars(alpha, beta);
+  applyOp().setScalars(alpha, beta);
 
   // Get fluxes on a m_ncomp component(s) basis
   for (int comp = 0; comp < ncomp; comp += m_ncomp) {
@@ -1454,7 +1420,7 @@ DiffusionOp::computeDiffFluxes(
     amrex::Vector<amrex::MultiFab> boundary;
 
     // Allow for component specific LinOp BC
-    m_scal_apply_op->setDomainBC(
+    applyOp().setDomainBC(
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::low, a_bcrec[comp]),
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::high, a_bcrec[comp]));
 
@@ -1484,13 +1450,13 @@ DiffusionOp::computeDiffFluxes(
       laps.emplace_back(
         a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
         amrex::MFInfo(), a_phi[lev]->Factory());
-      m_scal_apply_op->setBCoeffs(
+      applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
-      m_scal_apply_op->setLevelBC(lev, &boundary[lev]);
-      m_scal_apply_op->setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
+      applyOp().setLevelBC(lev, &boundary[lev]);
+      applyOp().setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
     }
 
-    amrex::MLMG mlmg(*m_scal_apply_op);
+    amrex::MLMG mlmg(applyOp());
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
     mlmg.getFluxes(
       GetVecOfArrOfPtrs(fluxes), GetVecOfPtrs(component),
@@ -1519,6 +1485,14 @@ DiffusionOp::computeGradient(
 
   // Do I need the Laplacian out ?
   const int need_laplacian = (a_laps.empty()) ? 0 : 1;
+  // Built on first use: most DiffusionOps never compute a gradient. One
+  // component whatever m_ncomp (phi has one)
+  if (!m_gradient_op) {
+    amrex::LPInfo info_apply;
+    info_apply.setMaxCoarseningLevel(0);
+    m_gradient_op = makeOp(info_apply, 1);
+    m_gradient_op->setScalars(0.0, 1.0);
+  }
   // Force updating the operator
   for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
     m_gradient_op->setBCoeffs(lev, -1.0);
