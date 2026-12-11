@@ -289,12 +289,10 @@ private:
   PeleLM* m_pelelm;
 
 #ifdef AMREX_USE_EB
-  // Apply operator
-  std::unique_ptr<amrex::MLEBTensorOp> m_apply_op;
+  // Solve operator, also used for the applies
   std::unique_ptr<amrex::MLEBTensorOp> m_solve_op;
 #else
-  // Apply operator
-  std::unique_ptr<amrex::MLTensorOp> m_apply_op;
+  // Solve operator, also used for the applies
   std::unique_ptr<amrex::MLTensorOp> m_solve_op;
 #endif
 
