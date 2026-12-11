@@ -732,12 +732,15 @@ chemistry integration fails.  ``diffusion.cf_limit = 1`` turns on AMReX's
 bound-preserving limiter (``MLCellLinOp::setCFLimiter``) for the species and
 auxiliary scalar diffusion: each coarse/fine ghost value is kept between the
 coarse value and the first fine value by blending the high-order ghost value
-with the linear one.  Where the profile is smooth the limiter is inactive and
-the solution is unchanged; where it acts, MLMG re-solves (at most
-``diffusion.cf_limit_max_outer`` times) until the bound holds for the
-solution.  The enthalpy and velocity diffusion are not limited.  Not available
-with EB or ``diffusion.use_mlhypre``; with ``diffusion.use_gmres`` the limiter
-weights are those of the initial solution.
+with the linear one.  The blending weights are computed from the initial
+solution of each diffusion solve; where the profile is smooth the limiter is
+inactive and the solution is unchanged.  Where it acts, PeleLMeX tightens the
+weights from the solution and re-solves (at most
+``diffusion.cf_limit_max_outer`` times) until the bound holds for the solution;
+the diffusion fluxes use the final weights.  The explicit diffusion terms use
+weights computed from the field they are evaluated on.  The enthalpy and
+velocity diffusion are not limited.  Not available with EB or
+``diffusion.use_mlhypre``.
 
 Hypre support
 ^^^^^^^^^^^^^
