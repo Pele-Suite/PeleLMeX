@@ -328,7 +328,6 @@ DiffusionOp::diffuse_scalar(
     // solves (alpha = 0, e.g. the plasma electric field, which can be
     // singular and have beta < 0) stay with MLMG
     const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
-    amrex::ignore_unused(use_composite); // EB builds without hypre
     // Face diffusivities of all levels: the composite hypre solve reads them
     // after the level loop; otherwise each level's are freed once the
     // operator has copied them (setBCoeffs)
@@ -750,7 +749,6 @@ DiffusionOp::diffuse_scalar(
     // The composite solve is for the diffusion (Helmholtz) solves; Poisson
     // solves stay with MLMG (see the other overload)
     const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
-    amrex::ignore_unused(use_composite); // EB builds without hypre
     // Face diffusivities of all levels: the composite hypre solve reads them
     // after the level loop; otherwise each level's are freed once the
     // operator has copied them (setBCoeffs)
