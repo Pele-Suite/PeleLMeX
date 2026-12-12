@@ -67,8 +67,9 @@ jobs:
   # The CMake builds and their ctest runs (-LE no-ci), with MPI:
   # - Linux, gcc: 2D and 3D, with and without EB, Release, comparing their
   #   plot files with development's build (except on development itself).
-  #   No Debug builds: PeleLMeX has no Debug-only code, and Analysis' checked
-  #   builds have AMReX's assertions and bound checks;
+  #   No Debug builds: PeleLMeX has no Debug-only code. The legs that run
+  #   tests turn AMReX's assertions on (Release, still optimised), and
+  #   Analysis' checked builds add bound checks and sanitizers;
   # - OpenMP: gcc, 2D, with MPI, 2 ranks of 2 threads (PELE_OMP_THREADS),
   #   so that the OpenMP sections are compiled and run threaded: the cases
   #   labelled omp (Tests/CMakeLists.txt), not the whole list;
@@ -89,15 +90,15 @@ jobs:
       python-packages: pytest pandas
       configs: >-
         [{"name": "2d", "label": "gcc, 2D", "mpi": true, "reference": true,
-          "cmake_args": "-DPELE_DIM=2", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2", "ctest_args": "-LE no-ci"},
          {"name": "2d-eb", "label": "gcc, 2D EB", "mpi": true, "reference": true,
-          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "3d", "label": "gcc, 3D", "mpi": true, "reference": true,
-          "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=3", "ctest_args": "-LE no-ci"},
          {"name": "3d-eb", "label": "gcc, 3D EB", "mpi": true, "reference": true,
-          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci"},
          {"name": "2d-omp", "label": "gcc, 2D, MPI and OpenMP", "mpi": true,
-          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_OPENMP=ON -DPELE_OMP_THREADS=2",
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_OPENMP=ON -DPELE_OMP_THREADS=2",
           "ctest_args": "-L omp -LE no-ci"},
          {"name": "macos-2d", "label": "macOS, 2D: build only", "os": "macos-latest", "mpi": true, "build_only": true,
           "cmake_args": "-DPELE_DIM=2"},
@@ -110,11 +111,11 @@ jobs:
          {"name": "hypre", "label": "gcc, 2D, hypre", "mpi": true,
           "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
           "install_key": "hypre-2.32.0", "build_tests": true, "ctest_args": "-R composite",
-          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
          {"name": "hypre-eb", "label": "gcc, 2D EB, hypre", "mpi": true,
           "install": ".github/scripts/install_hypre.sh", "install_path": "~/.cache/hypre-install",
           "install_key": "hypre-2.32.0", "build_tests": true, "ctest_args": "-R composite",
-          "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=2 -DPELE_ENABLE_EB=ON -DPELE_ENABLE_HYPRE=ON -DHYPRE_ROOT=${HOME}/.cache/hypre-install -DCMAKE_PREFIX_PATH=${HOME}/.cache/hypre-install"},
          {"name": "single-2d", "label": "gcc, 2D, single: build only", "mpi": true, "build_only": true,
           "cmake_args": "-DPELE_DIM=2 -DPELE_PRECISION=SINGLE -DCMAKE_CXX_FLAGS=-Wno-float-conversion"},
          {"name": "single-2d-eb", "label": "gcc, 2D EB, single: build only", "mpi": true, "build_only": true,
