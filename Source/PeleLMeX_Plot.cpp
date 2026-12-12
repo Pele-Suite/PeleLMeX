@@ -1577,16 +1577,16 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
       amrex::Array4<amrex::Real> rhoH(state_ma[box_no], RHOH);
       amrex::Array4<amrex::Real> temp(state_ma[box_no], TEMP);
       amrex::Real massfrac[NUM_SPECIES] = {0.0};
-      amrex::Real sumYs = 0.0;
       for (int n = 0; n < NUM_SPECIES; ++n) {
         massfrac[n] = rhoY(i, j, k, n);
+      }
 #ifdef N2_ID
+      amrex::Real sumYs = 0.0;
+      for (int n = 0; n < NUM_SPECIES; ++n) {
         if (n != N2_ID) {
           sumYs += massfrac[n];
         }
-#endif
       }
-#ifdef N2_ID
       massfrac[N2_ID] = 1.0 - sumYs;
 #endif
       // Get density
