@@ -43,4 +43,3 @@ amr.yH.value_greater = 2.0e-5
 amr.yH.field_name    = Y(H)
 
 amrex.abort_on_out_of_gpu_memory = 1
-amrex.signal_handling=0
