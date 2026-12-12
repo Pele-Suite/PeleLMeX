@@ -1,370 +1,283 @@
 #=============================================================================
 # PeleLMeX Testing
+#
+# The cases are registered with PelePhysics' shared testing support
+# (Submodules/PelePhysics/Support/testing: pele_testing_setup describes how
+# PeleLMeX's runs are driven, pele_add_case registers a case with its checks).
+# Every case runs 10 steps from Exec/<group>/<EXE_DIR>/<NAME>.inp, under MPI
+# with FPE traps when AMReX is built for them; the checks read the
+# DiagSummary the run writes (pele_summary.csv) or PeleLMeX's temporals.
+# PELE_SAVE_GOLDS / PELE_ENABLE_FCOMPARE_FOR_TESTS save or compare the final
+# plot file, as CI's comparison with the base branch does.
 #=============================================================================
 
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/CTestCustom.cmake ${CMAKE_BINARY_DIR}/CTestCustom.cmake)
 include(${CMAKE_SOURCE_DIR}/Submodules/PelePhysics/Support/testing/PeleTesting.cmake)
 
-if(PELE_ENABLE_FCOMPARE_FOR_TESTS)
-  if("${PELE_REFERENCE_GOLDS_DIRECTORY}" STREQUAL "")
-    message(FATAL_ERROR "To reference gold files, PELE_REFERENCE_GOLDS_DIRECTORY must be set and exist")
-  else()
-    if(EXISTS ${PELE_REFERENCE_GOLDS_DIRECTORY})
-      set(GOLD_FILES_DIRECTORY ${PELE_REFERENCE_GOLDS_DIRECTORY}/${CMAKE_SYSTEM_NAME}/${CMAKE_CXX_COMPILER_ID}/${CMAKE_CXX_COMPILER_VERSION})
-      message(STATUS "Test golds directory for fcompare: ${GOLD_FILES_DIRECTORY}")
-    else()
-      message(FATAL_ERROR "Specified directory for reference gold files does not exist: ${PELE_REFERENCE_GOLDS_DIRECTORY}")
-    endif()
-  endif()
+set(RANKS_IGNORE avg_pressure gradpx gradpy)
+if(PELE_DIM EQUAL 3)
+  list(APPEND RANKS_IGNORE gradpz)
 endif()
 
-if(PELE_SAVE_GOLDS)
-  if("${PELE_SAVED_GOLDS_DIRECTORY}" STREQUAL "")
-    message(FATAL_ERROR "To save gold files, PELE_SAVED_GOLDS_DIRECTORY must be set and exist")
-  else()
-    if(EXISTS ${PELE_SAVED_GOLDS_DIRECTORY})
-      set(SAVED_GOLDS_DIRECTORY ${PELE_SAVED_GOLDS_DIRECTORY}/${CMAKE_SYSTEM_NAME}/${CMAKE_CXX_COMPILER_ID}/${CMAKE_CXX_COMPILER_VERSION})
-      message(STATUS "Gold files will be saved to: ${SAVED_GOLDS_DIRECTORY}")
-    else()
-      message(FATAL_ERROR "Specified directory for saving gold files does not exist: ${PELE_SAVED_GOLDS_DIRECTORY}")
-    endif()
-  endif()
+pele_testing_setup(
+  MAX_STEP_KEY amr.max_step
+  DIAG_PREFIX peleLM
+  RUNTIME_OPTIONS amrex.abort_on_unused_inputs=1 amrex.the_arena_is_managed=0
+                  amrex.the_arena_init_size=0 amr.plot_per=-1 amr.check_per=-1
+                  amr.plot_int=-1 amr.check_int=-1
+  CONSERVED density
+  BOUNDS_FIELDS density temp "Y(*)"  # quoted: CMake splits it at the parentheses
+  OPEN_BUDGET_OPTIONS peleLM.do_temporals=1 peleLM.temporal_int=1 peleLM.do_mass_balance=1
+                      peleLM.do_energy_balance=1 peleLM.do_species_balance=1
+  PLOT_OPTIONS amr.plot_file=@PREFIX@ amr.plot_int=@INT@
+  NO_PLOT_OPTIONS amr.plot_int=-1
+  CHECKPOINT_OPTIONS amr.check_file=chk amr.check_int=@STEP@
+  RESTART_OPTIONS amr.restart=@CHECKPOINT@ amr.check_int=-1
+  # Fields that the solvers' tolerances, not the state, set: they differ
+  # between box layouts by more than RANKS_TOL. Every name must be in the
+  # plot files of each case with the ranks check (covo: no reactions).
+  RANKS_IGNORE ${RANKS_IGNORE}
+  ORDER_SOURCE fcompare)
+
+# The temporals a case's own test.py reads (CHECKS script)
+set(TEMPORALS peleLM.do_temporals=1 peleLM.temporal_int=1 peleLM.do_extremas=1)
+
+# Every derived plot variable a case can have without its own setup: not
+# turbforces (forced turbulence only), derUserDefined (case code),
+# mixture_fraction and progress_variable (a fuel and a flame: the FlameSheet
+# and TripleFlame inputs set them up and plot them), maniout or the plasma
+# ones (other builds). Low-Mach, and incompressible (no species,
+# temperature or chemistry); Qcrit is 3D only.
+set(_derive_incomp DistributionMap avg_pressure mag_vel mag_vort coordinates vorticity
+    kinetic_energy enstrophy)
+if(PELE_DIM EQUAL 3)
+  list(APPEND _derive_incomp Qcrit)
 endif()
+set(_derive_lowmach mass_fractions mole_fractions element_fractions diffcoeff rhominsumrhoY
+    HeatRelease lambda viscosity ${_derive_incomp})
+list(JOIN _derive_lowmach " " _derive_lowmach)
+list(JOIN _derive_incomp " " _derive_incomp)
+set(DERIVE_ALL "amr.derive_plot_vars=${_derive_lowmach}")
+set(DERIVE_ALL_INCOMP "amr.derive_plot_vars=turbforces ${_derive_incomp}")
 
-#=============================================================================
-# Functions for adding tests / Categories of tests
-#=============================================================================
+# Threads for a test registered here with add_test, as pele_add_case gives
+# its own: in an OpenMP CPU build with PELE_OMP_THREADS (PelePhysics'
+# testing support), PELE_OMP_THREADS threads on each of the PELE_NP ranks,
+# ctest counting them all, and no binding of the ranks to cores (Open MPI
+# 4: OMPI_MCA_, 5: PRTE_MCA_). Nothing otherwise.
+function(lmex_test_threads NAME)
+  if(PELE_ENABLE_OPENMP AND PELE_OMP_THREADS
+     AND NOT (PELE_ENABLE_CUDA OR PELE_ENABLE_HIP OR PELE_ENABLE_SYCL))
+    math(EXPR procs "${PELE_NP} * ${PELE_OMP_THREADS}")
+    set_tests_properties(${NAME} PROPERTIES PROCESSORS ${procs})
+    set_property(TEST ${NAME} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+                 OMP_NUM_THREADS=set:${PELE_OMP_THREADS}
+                 OMPI_MCA_hwloc_base_binding_policy=set:none
+                 PRTE_MCA_hwloc_default_binding_policy=set:none)
+  endif()
+endfunction()
 
-macro(setup_test)
-    # Cases live in Exec/RegTests unless the caller passed EXEC_GROUP
-    # (e.g. Plasma for Exec/Plasma/<case>)
-    if(ATR_EXEC_GROUP)
-      set(TEST_EXEC_GROUP ${ATR_EXEC_GROUP})
-    else()
-      set(TEST_EXEC_GROUP RegTests)
-    endif()
-    # Set variables for respective binary and source directories for the test
-    set(CURRENT_TEST_SOURCE_DIR ${CMAKE_SOURCE_DIR}/Exec/${TEST_EXEC_GROUP}/${TEST_EXE_DIR})
-    set(CURRENT_TEST_BINARY_DIR ${CMAKE_BINARY_DIR}/Exec/${TEST_EXEC_GROUP}/${TEST_EXE_DIR}/${TEST_NAME})
-    set(CURRENT_TEST_EXE ${CMAKE_BINARY_DIR}/Exec/${TEST_EXEC_GROUP}/${TEST_EXE_DIR}/${PROJECT_NAME}-${TEST_EXE_DIR})
-    # Gold files should be submodule organized by machine and compiler (these are output during configure)
-    set(PLOT_GOLD ${GOLD_FILES_DIRECTORY}/${TEST_EXE_DIR}/${TEST_NAME}/plt00010)
-    # Test plot is currently expected to be after 10 steps
-    set(PLOT_TEST ${CURRENT_TEST_BINARY_DIR}/plt00010)
-    # Find fcompare
-    if(PELE_ENABLE_FCOMPARE_FOR_TESTS)
-      set(FCOMPARE ${CMAKE_BINARY_DIR}/Submodules/PelePhysics/Submodules/amrex/Tools/Plotfile/amrex_fcompare)
-    endif()
-    # Make working directory for test
-    file(MAKE_DIRECTORY ${CURRENT_TEST_BINARY_DIR})
-    # Stage case data not covered by the .dat/.py glob below — typically
-    # subdirectories (ref_files), files with other extensions, etc.
-    # Symlink from the case source folder into the per-test binary dir,
-    # copying as a fallback if the platform refuses the symlink.
-    foreach(_extra IN LISTS ATR_EXTRA_FILES)
-      set(_src "${CURRENT_TEST_SOURCE_DIR}/${_extra}")
-      set(_dst "${CURRENT_TEST_BINARY_DIR}/${_extra}")
-      if(NOT EXISTS "${_src}")
-        message(FATAL_ERROR
-          "add_test_r(${TEST_NAME}): EXTRA_FILES entry '${_extra}' "
-          "not found at '${_src}'.")
-      endif()
-      file(REMOVE_RECURSE "${_dst}")
-      get_filename_component(_dst_dir "${_dst}" DIRECTORY)
-      file(MAKE_DIRECTORY "${_dst_dir}")
-      file(CREATE_LINK "${_src}" "${_dst}" SYMBOLIC RESULT _link_rc)
-      if(NOT IS_SYMLINK "${_dst}")
-        file(COPY "${_src}" DESTINATION "${_dst_dir}")
-      endif()
-    endforeach()
-    # Gather all files in source directory for test
-    file(GLOB TEST_FILES "${CURRENT_TEST_SOURCE_DIR}/*.dat" "${CURRENT_TEST_SOURCE_DIR}/*.py")
-    # Copy files to test working directory
-    file(COPY ${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}.inp DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
-    file(COPY ${TEST_FILES} DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
-    # Set some default runtime options for all tests
-    set(RUNTIME_OPTIONS "amrex.abort_on_unused_inputs=1 amrex.the_arena_is_managed=0 amrex.the_arena_init_size=0 amr.plot_per=-1 amr.check_per=-1 amr.plot_int=-1 amr.check_int=-1")
-    if(PELE_ENABLE_FCOMPARE_FOR_TESTS OR PELE_SAVE_GOLDS)
-      set(RUNTIME_OPTIONS "${RUNTIME_OPTIONS} amr.plot_file=plt amr.plot_int=10")
-    endif()
-    # FPE traps when AMReX is built for them (AMReX_TESTING)
-    pele_fpe_options(fpe)
-    list(JOIN fpe " " fpe)
-    set(RUNTIME_OPTIONS "${RUNTIME_OPTIONS} ${fpe}")
-    if(PELE_ENABLE_MPI)
-      if(PELE_ENABLE_CUDA)
-        set(PELE_NP 2) # 1 rank per GPU on Eagle
-      else()
-        set(PELE_NP 4)
-      endif()
-      set(MPI_COMMANDS "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PELE_NP} ${MPIEXEC_PREFLAGS}")
-    else()
-      set(PELE_NP 1)
-      unset(MPI_COMMANDS)
-    endif()
-    # Use fcompare to test diffs in plots against gold files
-    if(PELE_ENABLE_FCOMPARE_FOR_TESTS AND (NOT "${TEST_NAME}" MATCHES "hdf5$"))
-      if(PELE_ENABLE_CUDA)
-        set(FCOMPARE_TOLERANCE "-r 1e-12 --abs_tol 1.0e-12")
-      endif()
-      set(FCOMPARE_COMMAND "&& ${MPI_COMMANDS} ${FCOMPARE} ${FCOMPARE_TOLERANCE} ${PLOT_TEST} ${PLOT_GOLD}")
-    endif()
-    if(PELE_SAVE_GOLDS)
-      file(MAKE_DIRECTORY ${SAVED_GOLDS_DIRECTORY}/${TEST_EXE_DIR}/${TEST_NAME})
-      set(SAVE_GOLDS_COMMAND "&& cp -R ${PLOT_TEST} ${SAVED_GOLDS_DIRECTORY}/${TEST_EXE_DIR}/${TEST_NAME}/")
-    endif()
-endmacro(setup_test)
-
-# Standard regression test
-function(add_test_r TEST_NAME TEST_EXE_DIR)
-    cmake_parse_arguments(ATR "" "RESTART_STEP;EXEC_GROUP" "EXTRA_FILES" ${ARGN})
-
-    setup_test()
-    set(RUNTIME_OPTIONS "amr.max_step=10 ${RUNTIME_OPTIONS}")
-
-    if(DEFINED ATR_RESTART_STEP)
-        # Two-phase restart variant:
-        #   phase 1 runs RESTART_STEP steps and writes a checkpoint;
-        #   phase 2 restarts from that checkpoint and runs through step 10,
-        #   with fcompare applied to plt00010 from the restarted run.
-        # Zero-pad RESTART_STEP to AMReX's 5-digit chk format (chkNNNNN).
-        set(_padded "0000${ATR_RESTART_STEP}")
-        string(LENGTH "${_padded}" _len)
-        math(EXPR _start "${_len} - 5")
-        string(SUBSTRING "${_padded}" ${_start} 5 _step_padded)
-
-        set(P1_OPTS "amr.max_step=${ATR_RESTART_STEP} amr.check_int=${ATR_RESTART_STEP} amr.plot_int=-1 amr.check_file=chk")
-        set(P2_OPTS "amr.restart=chk${_step_padded} amr.max_step=10 amr.check_int=-1")
-
-        add_test(${TEST_NAME} bash -c "set -o pipefail \
-&& ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp ${RUNTIME_OPTIONS} ${P1_OPTS} 2>&1 | tee ${TEST_NAME}.phase1.log \
-&& ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp ${RUNTIME_OPTIONS} ${P2_OPTS} 2>&1 | tee ${TEST_NAME}.phase2.log ${SAVE_GOLDS_COMMAND} ${FCOMPARE_COMMAND}")
-
-        set_tests_properties(${TEST_NAME} PROPERTIES
-            TIMEOUT 18000
-            PROCESSORS ${PELE_NP}
-            WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-            LABELS "regression"
-            ATTACHED_FILES "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.phase1.log;${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.phase2.log")
-    else()
-        add_test(${TEST_NAME} bash -c "set -o pipefail && ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp ${RUNTIME_OPTIONS} 2>&1 | tee ${TEST_NAME}.log ${SAVE_GOLDS_COMMAND} ${FCOMPARE_COMMAND}")
-
-        set_tests_properties(${TEST_NAME} PROPERTIES
-            TIMEOUT 18000
-            PROCESSORS ${PELE_NP}
-            WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-            LABELS "regression"
-            ATTACHED_FILES "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
-    endif()
-endfunction(add_test_r)
-
-# Regression test with mass conservation verification
-# Mesh-mapping round-off equivalence: run TEST_NAME.inp (a ConstantMap run
-# with factors FAC, comma separated) and TEST_NAME_ref.inp (the unmapped run
-# of the same physical problem on the same index grid) and require their
-# final plotfiles to agree field by field to TOL
-# (Exec/RegTests/MeshMappingConvergence/compare_plotfiles.py).  1e-10 for a
-# non-reacting case; a reacting case needs ~1e-8 because CVODE's adaptive
+# Mesh-mapping round-off equivalence: run <NAME>.inp (a ConstantMap run with
+# factors FAC, comma separated) and <NAME>_ref.inp (the unmapped run of the
+# same physical problem on the same index grid) for 5 steps, and require
+# their final plot files to agree field by field to TOL
+# (Exec/RegTests/MeshMappingConvergence/compare_plotfiles.py): 1e-10 for a
+# non-reacting case; a reacting case needs ~1e-8, as CVODE's adaptive
 # stepping amplifies round-off differences in the incoming state.
-function(add_test_mapped_pair TEST_NAME TEST_EXE_DIR FAC TOL)
-    setup_test()
-    file(COPY ${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}_ref.inp DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
-    set(COMPARE_PLOTFILES ${CMAKE_SOURCE_DIR}/Exec/RegTests/MeshMappingConvergence/compare_plotfiles.py)
-    # The inputs fix max_step and plot_int; put them after RUNTIME_OPTIONS so
-    # they win over the harness defaults (ParmParse keeps the last value).
-    set(PAIR_OPTS "amr.max_step=5 amr.plot_int=5 amr.check_int=-1")
-    add_test(${TEST_NAME} bash -c "set -o pipefail \
-&& ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}_ref.inp ${RUNTIME_OPTIONS} ${PAIR_OPTS} amr.plot_file=pltref 2>&1 | tee ${TEST_NAME}.ref.log \
-&& ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp ${RUNTIME_OPTIONS} ${PAIR_OPTS} amr.plot_file=pltmap 2>&1 | tee ${TEST_NAME}.log \
-&& python3 ${COMPARE_PLOTFILES} pltref00005 pltmap00005 --fac ${FAC} --tol ${TOL}")
-    set_tests_properties(${TEST_NAME} PROPERTIES
-        TIMEOUT 18000
-        PROCESSORS ${PELE_NP}
-        WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/"
-        LABELS "regression"
-        ATTACHED_FILES "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.ref.log;${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
-endfunction(add_test_mapped_pair)
+# <NAME>: initial data from a plot file. A setup test (<NAME>-source) runs
+# <INPUT> for 2 steps on SRC_MAXLEV + 1 levels and writes pltsrc00002; the
+# case then starts <INPUT> from it, coarsened 2x (peleLM.initDataPlt_coarsen:
+# the plot file's level 0 becomes level 1) on a base of NCELL cells and
+# MAXLEV + 1 levels, with the bounds check. With MAXLEV > SRC_MAXLEV + 1, the
+# finest levels are finer than the plot file's finest and are interpolated
+# from its levels (PelePhysics' PltFileManager::fillPatchFromPlt).
+function(add_test_initdataplt NAME EXE_DIR INPUT NCELL SRC_MAXLEV MAXLEV)
+  set(src ${CMAKE_SOURCE_DIR}/Exec/RegTests/${EXE_DIR})
+  set(dir ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${NAME}-source)
+  set(exe ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${PROJECT_NAME}-${EXE_DIR})
+  file(MAKE_DIRECTORY ${dir})
+  pele_fpe_options(fpe)
+  list(JOIN fpe " " fpe)
+  list(JOIN PELE_TESTING_RUNTIME_OPTIONS " " opts)
+  set(opts "${opts} ${fpe} amr.max_step=2 amr.plot_int=2 amr.plot_file=pltsrc amr.max_level=${SRC_MAXLEV}")
+  add_test(NAME ${NAME}-source COMMAND bash -c "set -o pipefail && rm -rf pltsrc* \
+&& ${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS} ${src}/${INPUT} ${opts} 2>&1 | tee ${NAME}-source.log")
+  set_tests_properties(${NAME}-source PROPERTIES
+    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
+    LABELS "regression" FIXTURES_SETUP ${NAME} ATTACHED_FILES "${dir}/${NAME}-source.log")
+  lmex_test_threads(${NAME}-source)
+  pele_add_case(NAME ${NAME} EXE_DIR ${EXE_DIR} INPUT ${INPUT} CHECKS bounds
+                OPTIONS amr.initDataPlt=${dir}/pltsrc00002 peleLM.initDataPlt_coarsen=1
+                        "amr.n_cell=${NCELL}" amr.max_level=${MAXLEV})
+  set_tests_properties(${NAME} PROPERTIES FIXTURES_REQUIRED ${NAME})
+endfunction()
 
-function(add_test_rv TEST_NAME TEST_EXE_DIR)
-    setup_test()
-    set(RUNTIME_OPTIONS "amr.max_step=10 peleLM.do_temporals=1 peleLM.do_mass_balance=1 peleLM.temporal_int=1 ${RUNTIME_OPTIONS}")
-    add_test(${TEST_NAME} bash -c "set -o pipefail && rm -f datlog && ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp ${RUNTIME_OPTIONS} 2>&1 | tee ${TEST_NAME}.log ${SAVE_GOLDS_COMMAND} ${FCOMPARE_COMMAND} && nosetests ${CMAKE_CURRENT_SOURCE_DIR}/test_masscons.py")
-    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/" LABELS "regression;verification" ATTACHED_FILES "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
-endfunction(add_test_rv)
-
-# Regression tests with mass conservation excluded from CI
-function(add_test_rev TEST_NAME TEST_EXE_DIR)
-    add_test_rv(${TEST_NAME} ${TEST_EXE_DIR})
-    set_tests_properties(${TEST_NAME} PROPERTIES LABELS "regression;verification;no-ci")
-endfunction(add_test_rev)
-
-# Regression test with case-specific verification test.py
-function(add_test_rt TEST_NAME TEST_EXE_DIR)
-    setup_test()
-    set(RUNTIME_OPTIONS "amr.max_step=10 peleLM.do_temporals=1 peleLM.do_extremas=1 peleLM.temporal_int=1 ${RUNTIME_OPTIONS}")
-    add_test(${TEST_NAME} bash -c "set -o pipefail && ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp ${RUNTIME_OPTIONS} 2>&1 | tee ${TEST_NAME}.log ${SAVE_GOLDS_COMMAND} ${FCOMPARE_COMMAND} && nosetests ${CURRENT_TEST_BINARY_DIR}/test.py")
-    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/" LABELS "regression;verification" ATTACHED_FILES "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
-endfunction(add_test_rt)
-
-# Regression tests excluded from CI
-function(add_test_re TEST_NAME TEST_EXE_DIR)
-    add_test_r(${TEST_NAME} ${TEST_EXE_DIR})
-    set_tests_properties(${TEST_NAME} PROPERTIES LABELS "regression;no-ci")
-endfunction(add_test_re)
-
-# Regression tests expected to fail
-function(add_test_rf TEST_NAME TEST_EXE_DIR)
-    add_test_r(${TEST_NAME} ${TEST_EXE_DIR})
-    set_tests_properties(${TEST_NAME} PROPERTIES WILL_FAIL TRUE)
-endfunction(add_test_rf)
-
-# Verification test with 1 resolution
-function(add_test_v1 TEST_NAME TEST_EXE_DIR)
-    setup_test()
-    set(RUN_COMMAND "rm -f mmslog datlog && ${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.inp")
-    add_test(${TEST_NAME} bash -c "set -o pipefail && ${RUN_COMMAND} ${RUNTIME_OPTIONS} 2>&1 | tee ${TEST_NAME}.log && nosetests ${TEST_NAME}.py")
-    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/" LABELS "verification" ATTACHED_FILES "${CURRENT_TEST_BINARY_DIR}/${TEST_NAME}.log")
-endfunction(add_test_v1)
-
-# Verification test with multiple resolutions (each test runs on maximum number of processes on node)
-function(add_test_v2 TEST_NAME TEST_EXE_DIR LIST_OF_GRID_SIZES)
-    setup_test()
-    unset(MASTER_RUN_COMMAND)
-    # Get last item in resolution list so we can find out when we are on the last item in our loop
-    list(GET LIST_OF_GRID_SIZES -1 LAST_GRID_SIZE_IN_LIST)
-    # Create the commands to run for each resolution
-    foreach(GRID_SIZE IN LISTS LIST_OF_GRID_SIZES)
-      file(MAKE_DIRECTORY ${CURRENT_TEST_BINARY_DIR}/${GRID_SIZE})
-      file(GLOB TEST_FILES "${CURRENT_TEST_SOURCE_DIR}/*.dat" "${CURRENT_TEST_SOURCE_DIR}/*.py")
-      file(COPY ${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}.inp DESTINATION "${CURRENT_TEST_BINARY_DIR}/${GRID_SIZE}/")
-      file(COPY ${TEST_FILES} DESTINATION "${CURRENT_TEST_BINARY_DIR}/${GRID_SIZE}/")
-      if(${PELE_DIM} EQUAL 3)
-        set(NCELLS "${GRID_SIZE} ${GRID_SIZE} ${GRID_SIZE}")
-      elseif(${PELE_DIM} EQUAL 2)
-        set(NCELLS "${GRID_SIZE} ${GRID_SIZE}")
-      elseif(${PELE_DIM} EQUAL 1)
-        set(NCELLS "${GRID_SIZE}")
-      endif()
-      set(DELETE_PREVIOUS_FILES_COMMAND "rm -f mmslog datlog")
-      set(RUN_COMMAND_${GRID_SIZE} "${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS} ${CURRENT_TEST_BINARY_DIR}/${GRID_SIZE}/${TEST_NAME}.inp")
-      set(RUNTIME_OPTIONS_${GRID_SIZE} "${RUNTIME_OPTIONS} amr.n_cell=${NCELLS}")
-      string(APPEND MASTER_RUN_COMMAND "cd ${CURRENT_TEST_BINARY_DIR}/${GRID_SIZE}")
-      string(APPEND MASTER_RUN_COMMAND " && ")
-      string(APPEND MASTER_RUN_COMMAND "${DELETE_PREVIOUS_FILES_COMMAND}")
-      string(APPEND MASTER_RUN_COMMAND " && ")
-      string(APPEND MASTER_RUN_COMMAND "set -o pipefail && ${RUN_COMMAND_${GRID_SIZE}} ${RUNTIME_OPTIONS_${GRID_SIZE}} 2>&1 | tee ${TEST_NAME}-${GRID_SIZE}.log")
-      # Add another " && " unless we are on the last resolution in the list
-      if(NOT ${GRID_SIZE} EQUAL ${LAST_GRID_SIZE_IN_LIST})
-        string(APPEND MASTER_RUN_COMMAND " && ")
-      endif()
-    endforeach()
-    set(IMAGES_TO_UPLOAD ${CURRENT_TEST_BINARY_DIR}/p_error.png ${CURRENT_TEST_BINARY_DIR}/rho_error.png ${CURRENT_TEST_BINARY_DIR}/u_error.png)
-    if(${PELE_DIM} EQUAL 3)
-      list(APPEND IMAGES_TO_UPLOAD ${CURRENT_TEST_BINARY_DIR}/v_error.png ${CURRENT_TEST_BINARY_DIR}/w_error.png)
-    elseif(${PELE_DIM} EQUAL 2)
-      list(APPEND IMAGES_TO_UPLOAD ${CURRENT_TEST_BINARY_DIR}/v_error.png)
-    endif()
-    add_test(${TEST_NAME} bash -c "${MASTER_RUN_COMMAND} && cd ${CURRENT_TEST_BINARY_DIR} && nosetests ${CMAKE_CURRENT_SOURCE_DIR}/test_second_order.py")
-    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}" LABELS "verification;no-ci" ATTACHED_FILES "${IMAGES_TO_UPLOAD}")
-endfunction(add_test_v2)
-
-# Standard unit test
-function(add_test_u TEST_NAME)
-    set(CURRENT_TEST_EXE ${CMAKE_BINARY_DIR}/Exec/UnitTests/${PROJECT_NAME}-UnitTests)
-    set(CURRENT_TEST_SOURCE_DIR ${CMAKE_SOURCE_DIR}/Exec/UnitTests/${TEST_EXE_DIR})
-    set(CURRENT_TEST_BINARY_DIR ${CMAKE_BINARY_DIR}/Exec/UnitTests/${TEST_EXE_DIR})
-    file(MAKE_DIRECTORY ${CURRENT_TEST_BINARY_DIR})
-    set(PELE_NP 1)
-    if(PELE_ENABLE_MPI)
-      set(MPI_COMMANDS "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PELE_NP} ${MPIEXEC_PREFLAGS}")
-    else()
-      unset(MPI_COMMANDS)
-    endif()
-    add_test(${TEST_NAME} bash -c "${MPI_COMMANDS} ${CURRENT_TEST_EXE} ${MPIEXEC_POSTFLAGS}")
-    set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 1800 PROCESSORS ${PELE_NP} WORKING_DIRECTORY "${CURRENT_TEST_BINARY_DIR}/" LABELS "unit")
-endfunction(add_test_u)
-
-function(add_test_spray TEST_EXE_DIR)
-    set(TEST_NAME ${TEST_EXE_DIR})
-    # Set variables for respective binary and source directories for the test
-    set(CURRENT_TEST_SOURCE_DIR ${CMAKE_SOURCE_DIR}/Exec/RegTests/${TEST_EXE_DIR})
-    set(CURRENT_TEST_BINARY_DIR ${CMAKE_BINARY_DIR}/Exec/RegTests/${TEST_EXE_DIR})
-    set(CURRENT_TEST_EXE ${CMAKE_BINARY_DIR}/Exec/RegTests/${TEST_EXE_DIR}/${PROJECT_NAME}-${TEST_EXE_DIR})
-    if(PELE_ENABLE_MPI)
-      if(PELE_ENABLE_CUDA)
-        set(PELE_NP 2) # 1 rank per GPU on Eagle
-      else()
-        set(PELE_NP 4)
-      endif()
-      set(MPI_COMMANDS "${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${PELE_NP} ${MPIEXEC_PREFLAGS}")
-    else()
-      set(PELE_NP 1)
-      unset(MPI_COMMANDS)
-    endif()
-    set(FCOMPARE ${CMAKE_BINARY_DIR}/Submodules/PelePhysics/Submodules/amrex/Tools/Plotfile/amrex_fcompare)
-    set(MULTIRUN_FLAGS "--test_dir ${CURRENT_TEST_BINARY_DIR} --run_cmd '${MPI_COMMANDS}' --pele_exec ${PROJECT_NAME}-${TEST_EXE_DIR} --fcomp_exec ${FCOMPARE} --input_file ${TEST_NAME}.inp")
-    file(GLOB TEST_FILES "${CURRENT_TEST_SOURCE_DIR}/*.dat" "${CURRENT_TEST_SOURCE_DIR}/*.py")
-    # Copy files to test working directory
-    file(COPY ${CURRENT_TEST_SOURCE_DIR}/${TEST_NAME}.inp DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
-    file(COPY ${TEST_FILES} DESTINATION "${CURRENT_TEST_BINARY_DIR}/")
-    add_test(${TEST_NAME} bash -c "python3 ${CURRENT_TEST_BINARY_DIR}/multiRuns.py ${MULTIRUN_FLAGS}")
-endfunction(add_test_spray)
+function(add_test_mapped_pair NAME EXE_DIR FAC TOL)
+  set(src ${CMAKE_SOURCE_DIR}/Exec/RegTests/${EXE_DIR})
+  set(dir ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${NAME})
+  set(exe ${CMAKE_BINARY_DIR}/Exec/RegTests/${EXE_DIR}/${PROJECT_NAME}-${EXE_DIR})
+  set(compare ${CMAKE_SOURCE_DIR}/Exec/RegTests/MeshMappingConvergence/compare_plotfiles.py)
+  file(MAKE_DIRECTORY ${dir})
+  file(GLOB dat "${src}/*.dat")
+  file(COPY ${src}/${NAME}.inp ${src}/${NAME}_ref.inp ${dat} DESTINATION ${dir})
+  pele_fpe_options(fpe)
+  list(JOIN fpe " " fpe)
+  list(JOIN PELE_TESTING_RUNTIME_OPTIONS " " opts)
+  # The inputs fix max_step and plot_int: these come after, and win.
+  set(opts "${opts} ${fpe} amr.max_step=5 amr.plot_int=5 amr.check_int=-1")
+  set(run "${PELE_TESTING_MPI} ${exe} ${MPIEXEC_POSTFLAGS}")
+  add_test(NAME ${NAME} COMMAND bash -c "set -o pipefail && rm -rf pltref* pltmap* \
+&& ${run} ${NAME}_ref.inp ${opts} amr.plot_file=pltref 2>&1 | tee ${NAME}.ref.log \
+&& ${run} ${NAME}.inp ${opts} amr.plot_file=pltmap 2>&1 | tee ${NAME}.log \
+&& ${PELE_TESTING_PYTHON} ${compare} pltref00005 pltmap00005 --fac ${FAC} --tol ${TOL}")
+  set_tests_properties(${NAME} PROPERTIES
+    TIMEOUT 18000 PROCESSORS ${PELE_NP} WORKING_DIRECTORY ${dir}
+    LABELS "regression;verification"
+    ATTACHED_FILES "${dir}/${NAME}.ref.log;${dir}/${NAME}.log")
+  lmex_test_threads(${NAME})
+endfunction()
 
 #=============================================================================
-# Regression tests
+# Cases
+#
+# Checks (see PeleTesting.cmake): bounds (finite; T, rho > 0; Y in [0, 1]);
+# conservation (closed domains: the integral of density; open domains:
+# PeleLMeX's budgets with the boundary fluxes); restart (restarted at step
+# 5, it matches the unbroken run exactly); ranks (one rank matches PELE_NP
+# ranks); script (the case's test.py, with pytest). A case without checks
+# must finish, and its plot file is compared with the base branch's.
+#
+# Label omp: the cases the OpenMP CI job runs (ctest -L omp), a reacting
+# open-domain flame, AMR with regrids, I_R extrapolation, and the restart
+# and ranks checks. The job is there for the threaded sections; the other
+# jobs run the whole list.
+#
+# The list was chosen with per-test line coverage (gcov) in 2D, 2D EB, 3D
+# and 3D EB:
+# each case reaches code that the others do not, and options that were
+# tested nowhere (active control, boundary patches, interior mesh
+# stretching) are switched on in cases that already build. PelePhysics'
+# own tests (radiation) run in PelePhysics' CI, not here.
 #=============================================================================
 
 if(NOT PELE_ENABLE_EB)
-  add_test_r(flamesheet-drm19-${PELE_DIM}d FlameSheet)
   if(PELE_DIM EQUAL 2)
-    # I_R extrapolation: variable dt, history warm-up and reset on regrid
-    # and restart, limiter, per-box switch-off
-    add_test_r(flamesheet-irx-${PELE_DIM}d FlameSheet)
-    add_test_r(flamesheet-irx-restart-${PELE_DIM}d FlameSheet RESTART_STEP 5)
-  endif()
-  add_test_r(hotbubble-${PELE_DIM}d HotBubble)
-  add_test_r(passive-scalar-${PELE_DIM}d PassiveScalar)
-  add_test_rv(covo-${PELE_DIM}d PeriodicCases)
-  add_test_rv(enclosedflame-${PELE_DIM}d EnclosedFlame)
-  if(PELE_ENABLE_RADIATION)
-    add_test_r(soot-rad-${PELE_DIM}d SootRadTest)
-  endif()
-  if(PELE_ENABLE_PARTICLES)
-    add_test_r(single-drop-evap-gcm-test SingleDropEvap EXTRA_FILES ref_files)
-  endif()
-  if(PELE_DIM EQUAL 2)
-    add_test_r(tripleflame-${PELE_DIM}d TripleFlame)
-    add_test_r(flamesheet-ions-${PELE_DIM}d FlameSheetIons EXEC_GROUP Plasma)
-    add_test_rt(isothermal-soret IsothermalSoretChannel)
+    # I_R extrapolation (variable dt, history warm-up and reset on regrid,
+    # limiter, per-box switch-off) on the drm19 flame sheet, with AMR. No
+    # restart check: a restart starts the I_R history again, so it does
+    # not match the unbroken run exactly. Its checkpoint at step 5 is for
+    # flamesheet-irx-restart.
+    pele_add_case(NAME flamesheet-irx-${PELE_DIM}d EXE_DIR FlameSheet
+                  CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species
+                  OPTIONS amr.check_file=chk amr.check_int=5 LABELS omp)
+    set_tests_properties(flamesheet-irx-${PELE_DIM}d PROPERTIES FIXTURES_SETUP irx-chk)
+    # I_R from a checkpoint (history reset on restart) to step 10, with the
+    # bounds check: it must restart and finish, not match the unbroken run
+    pele_add_case(NAME flamesheet-irx-restart-${PELE_DIM}d EXE_DIR FlameSheet
+                  INPUT flamesheet-irx-${PELE_DIM}d.inp CHECKS bounds
+                  OPTIONS amr.restart=${CMAKE_BINARY_DIR}/Exec/RegTests/FlameSheet/flamesheet-irx-${PELE_DIM}d/chk00005)
+    set_tests_properties(flamesheet-irx-restart-${PELE_DIM}d PROPERTIES FIXTURES_REQUIRED irx-chk)
+    # Interior mesh stretching, with the mapped-mesh AMR interpolation
+    pele_add_case(NAME flamesheet-stretch-${PELE_DIM}d EXE_DIR FlameSheet
+                  CHECKS bounds conservation DOMAIN open)
     add_test_mapped_pair(flamesheet-mapped-${PELE_DIM}d FlameSheet "2,1" 1e-8)
     if(PELE_ENABLE_HYPRE)
       # AMReX's composite solvers (hypre, AlgMG) on a strongly stretched mesh
-      add_test_r(flamesheet-composite-${PELE_DIM}d FlameSheet)
+      pele_add_case(NAME flamesheet-composite-${PELE_DIM}d EXE_DIR FlameSheet CHECKS bounds)
     endif()
-  endif()
-  if(PELE_DIM EQUAL 3)
-    add_test_r(hit-decay-${PELE_DIM}d HIT)
-    add_test_r(hit-decay-les-${PELE_DIM}d HIT)
-    add_test_r(hit-forced-${PELE_DIM}d HIT)
+    # With every derived variable a low-Mach air case can have (air: two
+    # species, so the per-species ones stay small; see DERIVE_ALL)
+    pele_add_case(NAME hotbubble-${PELE_DIM}d EXE_DIR HotBubble
+                  CHECKS bounds conservation DOMAIN open OPTIONS ${DERIVE_ALL})
+    # Four levels from a 64 x 64 base, regridded every 5 steps
+    pele_add_case(NAME hotbubble-amr-${PELE_DIM}d EXE_DIR HotBubble
+                  INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt
+                  LABELS omp)
+    # Initial data from a plot file, coarsened 2x (peleLM.initDataPlt_coarsen),
+    # with a level finer than the plot file's finest
+    add_test_initdataplt(hotbubble-initplt-${PELE_DIM}d HotBubble hotbubble-${PELE_DIM}d.inp
+                         "16 32" 1 3)
+    pele_add_case(NAME passive-scalar-${PELE_DIM}d EXE_DIR PassiveScalar
+                  CHECKS bounds conservation)
+    pele_add_case(NAME covo-${PELE_DIM}d EXE_DIR PeriodicCases
+                  CHECKS bounds conservation restart ranks RESTART_STEP 5 LABELS omp)
+    # Incompressible, on a stretched mesh. Smoke only: no species or
+    # temperature, and a constant density
+    pele_add_case(NAME shearlayer-${PELE_DIM}d EXE_DIR PeriodicCases INPUT input.2d_ShearLayer)
+    pele_add_case(NAME enclosedflame-${PELE_DIM}d EXE_DIR EnclosedFlame
+                  CHECKS bounds conservation)
+    # Smoke only: soot formation takes mass from the gas, which the budgets
+    # do not count, and with floor_species = 0 and one SDC iteration minor
+    # species reach -1e-5 in 10 steps, outside the bounds check's
+    # [-1e-8, 1 + 1e-8]
+    pele_add_case(NAME soot-rad-${PELE_DIM}d EXE_DIR SootRadTest EXTRA_FILES datafile_init kpDB)
+    if(PELE_ENABLE_PARTICLES)
+      pele_add_case(NAME single-drop-evap-gcm-test EXE_DIR SingleDropEvap
+                    CHECKS bounds EXTRA_FILES ref_files)
+    endif()
+    # Active control of the inflow velocity, and a boundary patch
+    pele_add_case(NAME tripleflame-${PELE_DIM}d EXE_DIR TripleFlame
+                  CHECKS bounds conservation DOMAIN open LABELS omp)
+    pele_add_case(NAME flamesheet-ions-${PELE_DIM}d EXE_DIR FlameSheetIons EXEC_GROUP Plasma
+                  CHECKS bounds)
+    # Species mass constant and no species flux through the isothermal walls
+    pele_add_case(NAME isothermal-soret EXE_DIR IsothermalSoretChannel
+                  CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
+  else()
+    # 3D: what the 2D cases do not reach (the 3D kernels, the plane and
+    # conditional diagnostics, LES, turbulence forcing), and closed-domain
+    # conservation in 3D (enclosedflame). The other cases reached at most 5
+    # lines in 3D that no other case did.
+    pele_add_case(NAME flamesheet-drm19-${PELE_DIM}d EXE_DIR FlameSheet
+                  CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species)
+    # Conservation only: with floor_species = 0, Y(CH4) reaches -4e-7 in
+    # 10 steps, outside the bounds check's [-1e-8, 1 + 1e-8]; flooring
+    # would add mass and spoil the conservation check
+    pele_add_case(NAME enclosedflame-${PELE_DIM}d EXE_DIR EnclosedFlame
+                  CHECKS conservation)
+    pele_add_case(NAME hit-decay-les-${PELE_DIM}d EXE_DIR HIT CHECKS bounds conservation)
+    # Smoke only: incompressible, so no species or temperature (the bounds
+    # fields) and a constant density
+    pele_add_case(NAME hit-forced-${PELE_DIM}d EXE_DIR HIT OPTIONS ${DERIVE_ALL_INCOMP})
   endif()
 else()
   if(PELE_DIM EQUAL 2)
-    add_test_rt(composition-test-${PELE_DIM}d EB_ODEQty)
-    add_test_r(eb_bfs EB_BackwardStepFlame)
-    add_test_r(eb_bfs_pp EB_BackwardStepFlame)
+    # External sources against their analytic solution
+    pele_add_case(NAME composition-test-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
+    pele_add_case(NAME eb_bfs EXE_DIR EB_BackwardStepFlame CHECKS bounds conservation DOMAIN open)
+    # Closed chamber (dp0/dt) with EB, filled through an EB inflow: mass
+    # grows, so bounds only
+    pele_add_case(NAME eb_bfs_closed EXE_DIR EB_BackwardStepFlame CHECKS bounds)
+    # Inflow through the EB: mass enters where the domain-boundary budget
+    # does not count it, so bounds only
+    pele_add_case(NAME eb_bfs_pp EXE_DIR EB_BackwardStepFlame CHECKS bounds)
     if(PELE_ENABLE_HYPRE)
       # AMReX's composite solvers (hypre, AlgMG) with EB: the projections,
       # the scalar diffusion (isothermal EB) and the velocity diffusion
-      add_test_r(eb_bfs_composite EB_BackwardStepFlame)
-      add_test_r(eb-cylinder-composite-${PELE_DIM}d EB_FlowPastCylinder)
+      pele_add_case(NAME eb_bfs_composite EXE_DIR EB_BackwardStepFlame CHECKS bounds)
+      pele_add_case(NAME eb-cylinder-composite-${PELE_DIM}d EXE_DIR EB_FlowPastCylinder
+                    CHECKS bounds)
     endif()
-    # Recycling-plane inflow capability (PeleLM::fillFromRecyclingPlane)
-    add_test_r(eb_bfs_recycle_off     EB_BackwardStepFlame)
-    add_test_r(eb_bfs_recycle_basic   EB_BackwardStepFlame)
-    add_test_r(eb_bfs_recycle_warmup  EB_BackwardStepFlame)
-    add_test_r(eb_bfs_recycle_window  EB_BackwardStepFlame)
-    add_test_r(eb_bfs_recycle_amr     EB_BackwardStepFlame)
-    add_test_r(eb_bfs_recycle_restart EB_BackwardStepFlame RESTART_STEP 5)
+    # Flow past a cylinder at Re 500
+    pele_add_case(NAME eb-cylinder-re500-${PELE_DIM}d EXE_DIR EB_FlowPastCylinder
+                  INPUT input.2d-Re500 CHECKS bounds)
+    # Recycling-plane inflow (PeleLM::fillFromRecyclingPlane). The restart
+    # check covers the running mean and fluctuation in the checkpoint.
+    pele_add_case(NAME eb_bfs_recycle_basic EXE_DIR EB_BackwardStepFlame
+                  CHECKS bounds restart RESTART_STEP 5)
+    # Full mode, with the bulk flux controller
+    pele_add_case(NAME eb_bfs_recycle_full EXE_DIR EB_BackwardStepFlame
+                  CHECKS bounds restart RESTART_STEP 5 EXTRA_FILES eb_bfs_recycle_basic.inp)
+    # With AMR and the averaging window. No bounds check yet: with the
+    # refined box (EB, AMR) Y(CH4) undershoots to -1e-6 in 10 steps, with
+    # or without recycling.
+    pele_add_case(NAME eb_bfs_recycle_amr EXE_DIR EB_BackwardStepFlame)
+    pele_add_case(NAME eb-odeqty-${PELE_DIM}d EXE_DIR EB_ODEQty CHECKS bounds)
+  else()
+    # 3D EB: the enclosed vortex reaches all but 13 of the lines
+    # eb-odeqty-3d does, and 1,500 more
+    pele_add_case(NAME eb-enclosedvortex-${PELE_DIM}d EXE_DIR EB_EnclosedVortex
+                  INPUT input.3d-regt CHECKS bounds conservation)
   endif()
-  add_test_r(eb-odeqty-${PELE_DIM}d EB_ODEQty)
 endif()

@@ -1,0 +1,6 @@
+# Recycling-plane inflow in full mode: the whole sampled velocity is injected
+# (no running mean), rescaled by the bulk flux controller
+# (peleLM.inlet_plane_flux_control, on by default) to the bcnormal inflow
+# rate. Otherwise as eb_bfs_recycle_basic.inp.
+FILE = eb_bfs_recycle_basic.inp
+peleLM.recycling_mode = full
