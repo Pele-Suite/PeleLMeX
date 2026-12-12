@@ -183,8 +183,9 @@ PeleLM::getDensityVect(const TimeStamp a_time)
       // Valid cells only: the half-time density is a coefficient (velocity
       // diffusion, projection), read where it is defined
       const amrex::Real time = getTime(lev, a_time);
-      r.push_back(std::make_unique<amrex::MultiFab>(
-        grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev)));
+      r.push_back(
+        std::make_unique<amrex::MultiFab>(
+          grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev)));
       fillpatch_density(lev, time, *(r[lev]), 0, 0);
     }
   }

@@ -217,7 +217,7 @@ public:
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
       visc_turb_fc; // Turbulent Viscosity (dim:)
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
-      lambda_turb_fc;            // Turbulent thermal conductivity (dim:)
+      lambda_turb_fc; // Turbulent thermal conductivity (dim:)
     // Diffusivities. The old-time level data aliases the new-time ones (see
     // a_shareDiffusivity): the old-time values are read only at the start
     // of a step, before calcDiffusivity(AmrNewTime) would overwrite them
