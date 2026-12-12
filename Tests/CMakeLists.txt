@@ -147,6 +147,11 @@ endfunction()
 # ranks); script (the case's test.py, with pytest). A case without checks
 # must finish, and its plot file is compared with the base branch's.
 #
+# Label omp: the cases the OpenMP CI job runs (ctest -L omp), a reacting
+# open-domain flame, AMR with regrids, I_R extrapolation, and the restart
+# and ranks checks. The job is there for the threaded sections; the other
+# jobs run the whole list.
+#
 # The list was chosen with per-test line coverage (gcov) in 2D, 2D EB, 3D
 # and 3D EB:
 # each case reaches code that the others do not, and options that were
@@ -160,9 +165,18 @@ if(NOT PELE_ENABLE_EB)
     # I_R extrapolation (variable dt, history warm-up and reset on regrid,
     # limiter, per-box switch-off) on the drm19 flame sheet, with AMR. No
     # restart check: a restart starts the I_R history again, so it does
-    # not match the unbroken run exactly.
+    # not match the unbroken run exactly. Its checkpoint at step 5 is for
+    # flamesheet-irx-restart.
     pele_add_case(NAME flamesheet-irx-${PELE_DIM}d EXE_DIR FlameSheet
-                  CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species)
+                  CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species
+                  OPTIONS amr.check_file=chk amr.check_int=5 LABELS omp)
+    set_tests_properties(flamesheet-irx-${PELE_DIM}d PROPERTIES FIXTURES_SETUP irx-chk)
+    # I_R from a checkpoint (history reset on restart) to step 10, with the
+    # bounds check: it must restart and finish, not match the unbroken run
+    pele_add_case(NAME flamesheet-irx-restart-${PELE_DIM}d EXE_DIR FlameSheet
+                  INPUT flamesheet-irx-${PELE_DIM}d.inp CHECKS bounds
+                  OPTIONS amr.restart=${CMAKE_BINARY_DIR}/Exec/RegTests/FlameSheet/flamesheet-irx-${PELE_DIM}d/chk00005)
+    set_tests_properties(flamesheet-irx-restart-${PELE_DIM}d PROPERTIES FIXTURES_REQUIRED irx-chk)
     # Interior mesh stretching, with the mapped-mesh AMR interpolation
     pele_add_case(NAME flamesheet-stretch-${PELE_DIM}d EXE_DIR FlameSheet
                   CHECKS bounds conservation DOMAIN open)
@@ -177,7 +191,8 @@ if(NOT PELE_ENABLE_EB)
                   CHECKS bounds conservation DOMAIN open OPTIONS ${DERIVE_ALL})
     # Four levels from a 64 x 64 base, regridded every 5 steps
     pele_add_case(NAME hotbubble-amr-${PELE_DIM}d EXE_DIR HotBubble
-                  INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt)
+                  INPUT input.2d-regt-coarsen-restart CHECKS bounds EXTRA_FILES input.2d-regt
+                  LABELS omp)
     # Initial data from a plot file, coarsened 2x (peleLM.initDataPlt_coarsen),
     # with a level finer than the plot file's finest
     add_test_initdataplt(hotbubble-initplt-${PELE_DIM}d HotBubble hotbubble-${PELE_DIM}d.inp
@@ -185,7 +200,7 @@ if(NOT PELE_ENABLE_EB)
     pele_add_case(NAME passive-scalar-${PELE_DIM}d EXE_DIR PassiveScalar
                   CHECKS bounds conservation)
     pele_add_case(NAME covo-${PELE_DIM}d EXE_DIR PeriodicCases
-                  CHECKS bounds conservation restart ranks RESTART_STEP 5)
+                  CHECKS bounds conservation restart ranks RESTART_STEP 5 LABELS omp)
     # Incompressible, on a stretched mesh. Smoke only: no species or
     # temperature, and a constant density
     pele_add_case(NAME shearlayer-${PELE_DIM}d EXE_DIR PeriodicCases INPUT input.2d_ShearLayer)
@@ -202,18 +217,24 @@ if(NOT PELE_ENABLE_EB)
     endif()
     # Active control of the inflow velocity, and a boundary patch
     pele_add_case(NAME tripleflame-${PELE_DIM}d EXE_DIR TripleFlame
-                  CHECKS bounds conservation DOMAIN open)
+                  CHECKS bounds conservation DOMAIN open LABELS omp)
     pele_add_case(NAME flamesheet-ions-${PELE_DIM}d EXE_DIR FlameSheetIons EXEC_GROUP Plasma
                   CHECKS bounds)
     # Species mass constant and no species flux through the isothermal walls
     pele_add_case(NAME isothermal-soret EXE_DIR IsothermalSoretChannel
                   CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
   else()
-    # 3D: only what the 2D cases do not reach (the 3D kernels, the plane
-    # and conditional diagnostics, LES, turbulence forcing). The other cases
-    # reached at most 5 lines in 3D that no other case did.
+    # 3D: what the 2D cases do not reach (the 3D kernels, the plane and
+    # conditional diagnostics, LES, turbulence forcing), and closed-domain
+    # conservation in 3D (enclosedflame). The other cases reached at most 5
+    # lines in 3D that no other case did.
     pele_add_case(NAME flamesheet-drm19-${PELE_DIM}d EXE_DIR FlameSheet
                   CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species)
+    # Conservation only: with floor_species = 0, Y(CH4) reaches -4e-7 in
+    # 10 steps, outside the bounds check's [-1e-8, 1 + 1e-8]; flooring
+    # would add mass and spoil the conservation check
+    pele_add_case(NAME enclosedflame-${PELE_DIM}d EXE_DIR EnclosedFlame
+                  CHECKS conservation)
     pele_add_case(NAME hit-decay-les-${PELE_DIM}d EXE_DIR HIT CHECKS bounds conservation)
     # Smoke only: incompressible, so no species or temperature (the bounds
     # fields) and a constant density
