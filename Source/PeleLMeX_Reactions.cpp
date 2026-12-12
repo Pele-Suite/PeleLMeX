@@ -504,15 +504,8 @@ PeleLM::getHeatRelease(const int a_lev, amrex::MultiFab* a_HR)
   amrex::ParallelFor(
     *a_HR, [state_n_ma, leosparm, HRR_ma, react_ma] AMREX_GPU_DEVICE(
              int box_no, int i, int j, int k) noexcept {
-      // Species enthalpies in the cell: no level-sized array needed
-      auto eos = pele::physics::PhysicsType::eos(leosparm);
-      amrex::Real hi_spec_cgs[NUM_SPECIES] = {0.0};
-      eos.T2Hi(state_n_ma[box_no](i, j, k, TEMP), hi_spec_cgs);
-      HRR_ma[box_no](i, j, k) = 0.0;
-      for (int n = 0; n < NUM_SPECIES; ++n) {
-        HRR_ma[box_no](i, j, k) -=
-          c2m::H(hi_spec_cgs[n]) * react_ma[box_no](i, j, k, n);
-      }
+      HRR_ma[box_no](i, j, k) = getHeatReleaseGivenT(
+        state_n_ma[box_no](i, j, k, TEMP), react_ma[box_no], i, j, k, leosparm);
     });
 #endif
 

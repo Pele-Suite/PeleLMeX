@@ -122,9 +122,14 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
   info_apply.setMaxCoarseningLevel(0);
 
   m_scal_solve_op = makeOp(info_solve, m_ncomp_solve);
-  // A multi-component operator solving all its components at once applies
-  // with its solve operator (see applyOp)
-  if (m_ncomp == 1 || m_ncomp_solve != m_ncomp) {
+  // An operator solving all its components at once applies with its solve
+  // operator (see applyOp)
+#ifdef AMREX_USE_EB
+  const bool own_apply_op = m_ncomp == 1 || m_ncomp_solve != m_ncomp;
+#else
+  const bool own_apply_op = m_ncomp_solve != m_ncomp;
+#endif
+  if (own_apply_op) {
     m_scal_apply_op = makeOp(info_apply, m_ncomp);
   }
 }
@@ -1800,7 +1805,6 @@ DiffusionTensorOp::compute_divtau(
     divtau_tmp[lev].setVal(0.0);
   }
 
-  m_solve_op->setScalars(0.0, -scale);
   for (int lev = 0; lev <= finest_level; ++lev) {
     if (have_density != 0) { // alpha being zero, not sure that this does
                              // anything.
@@ -1824,6 +1828,8 @@ DiffusionTensorOp::compute_divtau(
     m_solve_op->setLevelBC(lev, &vel[lev]);
   }
 
+  // Scalars after the coefficients (see m_solve_op)
+  m_solve_op->setScalars(0.0, -scale);
   amrex::MLMG mlmg(*m_solve_op);
   mlmg.apply(GetVecOfPtrs(divtau_tmp), GetVecOfPtrs(vel));
 
@@ -1834,7 +1840,6 @@ DiffusionTensorOp::compute_divtau(
   }
 
 #else
-  m_solve_op->setScalars(0.0, -scale);
   for (int lev = 0; lev <= finest_level; ++lev) {
     if (have_density != 0) { // alpha being zero, not sure that this does
                              // anything.
@@ -1876,6 +1881,8 @@ DiffusionTensorOp::compute_divtau(
     m_solve_op->setLevelBC(lev, &vel[lev]);
   }
 
+  // Scalars after the coefficients (see m_solve_op)
+  m_solve_op->setScalars(0.0, -scale);
   amrex::MLMG mlmg(*m_solve_op);
   mlmg.apply(a_divtau, GetVecOfPtrs(vel));
 #endif
@@ -1945,7 +1952,6 @@ DiffusionTensorOp::diffuse_velocity(
     }
   }
 
-  m_solve_op->setScalars(1.0, a_dt);
   for (int lev = 0; lev <= finest_level; ++lev) {
     if (mesh_mapping) {
       m_solve_op->setACoeffs(lev, a_coeff_scaled[lev]);
@@ -2039,6 +2045,8 @@ DiffusionTensorOp::diffuse_velocity(
     }
   }
 
+  // Scalars after the coefficients (see m_solve_op)
+  m_solve_op->setScalars(1.0, a_dt);
   amrex::MLMG mlmg(*m_solve_op);
 
   if (m_mg_verbose > 0) {

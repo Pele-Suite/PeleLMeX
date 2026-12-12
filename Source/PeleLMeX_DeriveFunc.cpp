@@ -98,13 +98,8 @@ pelelmex_derheatrelease(
   amrex::ParallelFor(
     bx, [temp, leosparm, HRR,
          react] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-      auto eos = pele::physics::PhysicsType::eos(leosparm);
-      amrex::Real hi_spec_cgs[NUM_SPECIES] = {0.0};
-      eos.T2Hi(temp(i, j, k), hi_spec_cgs);
-      HRR(i, j, k) = 0.0;
-      for (int n = 0; n < NUM_SPECIES; ++n) {
-        HRR(i, j, k) -= c2m::H(hi_spec_cgs[n]) * react(i, j, k, n);
-      }
+      HRR(i, j, k) =
+        getHeatReleaseGivenT(temp(i, j, k), react, i, j, k, leosparm);
     });
 #endif
 }

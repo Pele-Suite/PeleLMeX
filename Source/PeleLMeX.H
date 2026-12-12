@@ -4,6 +4,8 @@
 // PeleLMeX includes
 #include <limits>
 #include <map>
+#include <tuple>
+#include <utility>
 
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
@@ -1957,6 +1959,23 @@ public:
 
   LevelData* getLevelDataPtr(
     const int lev, const PeleLM::TimeStamp a_time, const int useUmac = 0);
+
+  // New and old level data for a level, {new, old}: the old shares the new's
+  // diffusivity storage
+  std::pair<std::unique_ptr<LevelData>, std::unique_ptr<LevelData>>
+  makeLevelData(
+    const amrex::BoxArray& ba,
+    const amrex::DistributionMapping& dm,
+    const amrex::FabFactory<amrex::FArrayBox>& fact) const
+  {
+    auto newData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les));
+    auto oldData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les), newData.get());
+    return {std::move(newData), std::move(oldData)};
+  }
   LevelDataReact* getLevelDataReactPtr(const int lev);
 
   amrex::Real getTime(const int lev, const PeleLM::TimeStamp a_time) const

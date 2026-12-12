@@ -324,8 +324,8 @@ PeleLM::copyTransportOldToNew()
     amrex::MultiFab::Copy(
       m_leveldata_new[lev]->visc_cc, m_leveldata_old[lev]->visc_cc, 0, 0, 1, 1);
     // diff_cc and diff_aux_cc are shared by the old and new level data
-    if (m_incompressible == 0) {
 #ifdef PELE_USE_PLASMA
+    if (m_incompressible == 0) {
       amrex::MultiFab::Copy(
         m_leveldata_new[lev]->diffE_cc, m_leveldata_old[lev]->diffE_cc, 0, 0, 1,
         1);
@@ -335,8 +335,8 @@ PeleLM::copyTransportOldToNew()
       amrex::MultiFab::Copy(
         m_leveldata_new[lev]->mob_cc, m_leveldata_old[lev]->mob_cc, 0, 0,
         NUM_IONS, 1);
-#endif
     }
+#endif
   }
 }
 
