@@ -14,8 +14,6 @@ amrex::Vector<amrex::Real> spray_cfl;
 amrex::Vector<int> spray_state_ghosts;
 amrex::Vector<int> spray_source_ghosts;
 amrex::Vector<int> spray_ghost_num;
-amrex::Vector<int> prev_state;
-amrex::Vector<int> prev_source;
 
 bool mesh_regrid = true;
 int spray_verbose = 0;
@@ -222,16 +220,19 @@ PeleLM::SpraySetState(const amrex::Real& a_flow_dt)
       lev, finest_level, 1, spray_cfl[lev]);
     spray_state_ghosts[lev] = state_ghosts;
     spray_source_ghosts[lev] = source_ghosts;
-    if (
-      mesh_regrid || prev_state[lev] != state_ghosts ||
-      prev_source[lev] != source_ghosts) {
-      m_spraystate[lev] = std::make_unique<amrex::MultiFab>(
-        grids[lev], dmap[lev], NVAR, state_ghosts, amrex::MFInfo(),
-        *m_factory[lev]);
-      m_spraysource[lev] = std::make_unique<amrex::MultiFab>(
-        grids[lev], dmap[lev], num_spray_src, source_ghosts, amrex::MFInfo(),
-        *m_factory[lev]);
-    }
+    // The state the particles read is freed once they have moved
+    // (SprayMKD); the source is kept, for the plots. Each is reallocated only
+    // when its grids or ghost cells change, freeing the old one first.
+    auto reallocIfChanged =
+      [&](std::unique_ptr<amrex::MultiFab>& mf, int ncomp, int ng) {
+        if (mesh_regrid || !mf || mf->nGrow() != ng) {
+          mf.reset();
+          mf = std::make_unique<amrex::MultiFab>(
+            grids[lev], dmap[lev], ncomp, ng, amrex::MFInfo(), *m_factory[lev]);
+        }
+      };
+    reallocIfChanged(m_spraystate[lev], NVAR, state_ghosts);
+    reallocIfChanged(m_spraysource[lev], num_spray_src, source_ghosts);
     fillpatch_state(lev, m_cur_time, *(m_spraystate[lev]), state_ghosts);
     m_spraysource[lev]->setVal(0.);
   }
@@ -286,6 +287,7 @@ PeleLM::SprayMKD(const amrex::Real time, const amrex::Real dt)
     }
     m_spraysource[lev]->setVal(0.);
     SprayMKDLevel(lev, time, dt);
+    m_spraystate[lev].reset(); // only the particle update reads it
     SprayAddSource(lev);
     removeGhostParticles(lev);
     removeVirtualParticles(lev);
@@ -344,8 +346,6 @@ PeleLM::SprayPostRegrid()
   if (ba_spray.size() != finest_level + 1) {
     ba_spray.resize(finest_level + 1);
     dm_spray.resize(finest_level + 1);
-    prev_state.resize(finest_level + 1);
-    prev_source.resize(finest_level + 1);
     changed = true;
   } else {
     for (int lev = 0; lev <= finest_level && !changed; ++lev) {
@@ -363,8 +363,6 @@ PeleLM::SprayPostRegrid()
     for (int lev = 0; lev <= finest_level; ++lev) {
       ba_spray[lev] = grids[lev];
       dm_spray[lev] = dmap[lev];
-      prev_state[lev] = -1;
-      prev_source[lev] = -1;
       // Repoint the container's ParGDB to the newly made grids
       SprayPC->SetParticleBoxArray(lev, grids[lev]);
       SprayPC->SetParticleDistributionMap(lev, dmap[lev]);

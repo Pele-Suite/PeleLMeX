@@ -74,8 +74,7 @@ PeleLM::Advance(const int is_initIter)
   // Data for the advance, only live for the duration of the advance
   std::unique_ptr<AdvanceDiffData> diffData;
   diffData = std::make_unique<AdvanceDiffData>(
-    finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar, m_use_soret,
-    m_nAux);
+    finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux);
   std::unique_ptr<AdvanceAdvData> advData;
   advData = std::make_unique<AdvanceAdvData>(
     finest_level, grids, dmap, m_factory, m_incompressible, m_nAux, m_nGrowAdv,
@@ -93,14 +92,6 @@ PeleLM::Advance(const int is_initIter)
 
   // initialize temporals
   initTemporals();
-
-  // Reset velocity flux on boundary faces if doing closed chamber
-  if (m_closed_chamber != 0) {
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-      m_domainUmacFlux[2 * idim] = 0.0;
-      m_domainUmacFlux[2 * idim + 1] = 0.0;
-    }
-  }
 
   // Reset fluctuation warnings each time dt could change
   m_warned_clipped_recycle_avg_window_this_step = false;
@@ -743,9 +734,7 @@ PeleLM::extrapolateIR(int is_initIter)
     if (m_IR_nhist >= 1 && m_IR_h1[lev]) {
       m_IR_h2[lev] = std::move(m_IR_h1[lev]);
     }
-    m_IR_h1[lev] = std::make_unique<amrex::MultiFab>(
-      IR.boxArray(), IR.DistributionMap(), nc, ng);
-    amrex::MultiFab::Copy(*m_IR_h1[lev], cur, 0, 0, nc, ng);
+    m_IR_h1[lev] = std::make_unique<amrex::MultiFab>(std::move(cur));
   }
   m_IR_dt_h2 = m_IR_dt_h1;
   m_IR_dt_h1 = dt_c;

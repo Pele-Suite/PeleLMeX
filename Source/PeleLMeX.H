@@ -3,6 +3,9 @@
 
 // PeleLMeX includes
 #include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
 
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
@@ -195,7 +198,8 @@ public:
       const int a_nAux,
       const int a_nGrowState,
       const int a_use_soret,
-      const int a_do_les);
+      const int a_do_les,
+      const LevelData* a_shareDiffusivity = nullptr);
 
     // cell-centered state multifabs
     amrex::MultiFab
@@ -213,7 +217,10 @@ public:
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
       visc_turb_fc; // Turbulent Viscosity (dim:)
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
-      lambda_turb_fc;            // Turbulent thermal conductivity (dim:)
+      lambda_turb_fc; // Turbulent thermal conductivity (dim:)
+    // Diffusivities. The old-time level data aliases the new-time ones (see
+    // a_shareDiffusivity): the old-time values are read only at the start
+    // of a step, before calcDiffusivity(AmrNewTime) would overwrite them
     amrex::MultiFab diff_cc;     // Diffusivity (dim:NUM_SPECIES+2)
     amrex::MultiFab diff_aux_cc; // Diffusivity of auxiliaries (dim:m_nAux)
 #ifdef PELE_USE_PLASMA
@@ -254,11 +261,12 @@ public:
       const amrex::Vector<amrex::DistributionMapping>& dm,
       const amrex::Vector<std::unique_ptr<amrex::FabFactory<amrex::FArrayBox>>>&
         factory,
-      const int a_nGrowAdv,
       const int a_use_wbar,
       const int a_use_soret,
       const int a_nAux,
       const int is_init = 0);
+    // The diffusion terms have no ghost cells: they are computed and read on
+    // valid cells only
     amrex::Vector<amrex::MultiFab> Dn;   // Diffusion term t^n
     amrex::Vector<amrex::MultiFab> Dnp1; // Diffusion term t^(n+1,k)
     amrex::Vector<amrex::MultiFab> Dhat; // Diffusion term t^(n+1,k+1)
@@ -1130,9 +1138,6 @@ public:
     const amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM>& a_fluxes,
     const amrex::Geometry& a_geom,
     const amrex::Real& a_factor = 1.0);
-  void addUmacFluxes(
-    const std::unique_ptr<AdvanceAdvData>& advData,
-    const amrex::Geometry& a_geom);
   void openTempFile();
   void closeTempFile();
   bool doTemporalsNow() const;
@@ -1954,6 +1959,23 @@ public:
 
   LevelData* getLevelDataPtr(
     const int lev, const PeleLM::TimeStamp a_time, const int useUmac = 0);
+
+  // New and old level data for a level, {new, old}: the old shares the new's
+  // diffusivity storage
+  std::pair<std::unique_ptr<LevelData>, std::unique_ptr<LevelData>>
+  makeLevelData(
+    const amrex::BoxArray& ba,
+    const amrex::DistributionMapping& dm,
+    const amrex::FabFactory<amrex::FArrayBox>& fact) const
+  {
+    auto newData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les));
+    auto oldData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les), newData.get());
+    return {std::move(newData), std::move(oldData)};
+  }
   LevelDataReact* getLevelDataReactPtr(const int lev);
 
   amrex::Real getTime(const int lev, const PeleLM::TimeStamp a_time) const
@@ -2501,7 +2523,6 @@ public:
   amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM> m_domainRhoHFlux;
   amrex::Real m_domainRhoHFluxEB = 0.0;
   amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM * NUM_SPECIES> m_domainRhoYFlux;
-  amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM> m_domainUmacFlux;
 
   std::ofstream tmpStateFile;
   std::ofstream tmpExtremasFile;
@@ -2579,7 +2600,8 @@ public:
   //-----------------------------------------------------------------------------
   // Linear Solvers
   std::unique_ptr<DiffusionOp> m_diffusion_op;
-  std::unique_ptr<DiffusionOp> m_mcdiffusion_op;
+  // Multi-component diffusion operators, by number of components
+  std::map<int, std::unique_ptr<DiffusionOp>> m_mcdiffusion_op;
   std::unique_ptr<DiffusionTensorOp> m_diffusionTensor_op;
   std::unique_ptr<Hydro::MacProjector> macproj;
   int m_macProjNeedReset{0};

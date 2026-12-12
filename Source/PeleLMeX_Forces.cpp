@@ -38,9 +38,21 @@ PeleLM::getVelForces(
   const int add_gradP)
 {
 
-  // Get level data
-  // TODO: the 1 here bypass getting halftime vel and return oldtime vel
-  auto* ldata_p = getLevelDataPtr(lev, a_time, 1);
+  // State at a_time: at half time only the state is needed, so fill it into
+  // a temporary rather than building a whole half-time LevelData. Valid
+  // cells only (the forces are computed there), except with plasma, where
+  // the Lorentz force takes a gradient of phiV
+#ifdef PELE_USE_PLASMA
+  const int nGrowHalf = m_nGrowState;
+#else
+  const int nGrowHalf = 0;
+#endif
+  std::unique_ptr<amrex::MultiFab> stateHalf;
+  if (a_time == AmrHalfTime) {
+    stateHalf = fillPatchState(lev, getTime(lev, a_time), nGrowHalf);
+  }
+  const amrex::MultiFab& state =
+    stateHalf ? *stateHalf : getLevelDataPtr(lev, a_time)->state;
 
   // Get gradp: if m_t_old < 0.0, we are during initialization -> only NewTime
   // data initialized at this point
@@ -58,7 +70,7 @@ PeleLM::getVelForces(
   const auto gp0 = m_background_gp;
   const int ps_dir = m_ctrl_flameDir;
 
-  auto const& state_ma = ldata_p->state.const_arrays();
+  auto const& state_ma = state.const_arrays();
   auto const& ext_ma = m_extSource[lev]->const_arrays();
   auto const& force_ma = a_velForce->arrays();
 
@@ -122,14 +134,14 @@ PeleLM::getVelForces(
       amrex::FArrayBox DummyFab(bx, 1);
       const auto& rho_arr = (m_incompressible != 0)
                               ? DummyFab.array()
-                              : ldata_p->state.const_array(mfi, DENSITY);
+                              : state.const_array(mfi, DENSITY);
       const auto& force_arr = a_velForce->array(mfi);
 #ifdef PELE_USE_PLASMA
       const auto& rhoY_arr = (m_incompressible != 0)
                                ? DummyFab.array()
-                               : ldata_p->state.const_array(mfi, FIRSTSPEC);
-      const auto& phiV_arr = ldata_p->state.const_array(mfi, PHIV);
-      const auto& ne_arr = ldata_p->state.const_array(mfi, NE);
+                               : state.const_array(mfi, FIRSTSPEC);
+      const auto& phiV_arr = state.const_array(mfi, PHIV);
+      const auto& ne_arr = state.const_array(mfi, NE);
       addLorentzVelForces(lev, bx, time, force_arr, rhoY_arr, phiV_arr, ne_arr);
       if (m_do_turbulent_forcing)
 #endif

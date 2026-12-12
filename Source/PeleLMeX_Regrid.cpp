@@ -349,13 +349,7 @@ PeleLM::MakeNewLevelFromCoarse(
 #endif
 
   // New leveldatas
-  std::unique_ptr<LevelData> n_leveldata_old(new LevelData(
-    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
-    m_use_soret, static_cast<int>(m_do_les)));
-
-  std::unique_ptr<LevelData> n_leveldata_new(new LevelData(
-    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
-    m_use_soret, static_cast<int>(m_do_les)));
+  auto [n_leveldata_new, n_leveldata_old] = makeLevelData(ba, dm, *new_fact);
 
   // Mesh-mapping metrics (and the mapping-aware interpolators) must exist
   // BEFORE the coarse->fine fill so the new level is prolonged
@@ -429,7 +423,7 @@ PeleLM::MakeNewLevelFromCoarse(
 
   // DiffusionOp will be recreated
   m_diffusion_op.reset();
-  m_mcdiffusion_op.reset();
+  m_mcdiffusion_op.clear();
   m_diffusionTensor_op.reset();
 
   // Trigger MacProj and NodalProj reset
@@ -481,13 +475,7 @@ PeleLM::RemakeLevel(
 #endif
 
   // New leveldatas
-  std::unique_ptr<LevelData> n_leveldata_old(new LevelData(
-    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
-    m_use_soret, static_cast<int>(m_do_les)));
-
-  std::unique_ptr<LevelData> n_leveldata_new(new LevelData(
-    ba, dm, *new_fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
-    m_use_soret, static_cast<int>(m_do_les)));
+  auto [n_leveldata_new, n_leveldata_old] = makeLevelData(ba, dm, *new_fact);
 
   // Re-define the mesh-mapping metrics on the new ba/dm and rebuild the
   // interpolators BEFORE the fill, so the remade level uses the current,
@@ -561,7 +549,7 @@ PeleLM::RemakeLevel(
 
   // DiffusionOp will be recreated
   m_diffusion_op.reset();
-  m_mcdiffusion_op.reset();
+  m_mcdiffusion_op.clear();
   m_diffusionTensor_op.reset();
 
   // Trigger MacProj and NodalProj reset
@@ -594,7 +582,7 @@ PeleLM::ClearLevel(const int lev)
   m_dmapChem[lev].reset();
   m_factory[lev].reset();
   m_diffusion_op.reset();
-  m_mcdiffusion_op.reset();
+  m_mcdiffusion_op.clear();
   m_diffusionTensor_op.reset();
   macproj.reset();
   m_nodalproj.reset();

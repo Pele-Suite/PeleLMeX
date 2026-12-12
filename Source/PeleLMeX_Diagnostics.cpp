@@ -1,4 +1,6 @@
 #include <PeleLMeX.H>
+#include <algorithm>
+#include <vector>
 
 void
 PeleLM::createDiagnostics()
@@ -63,6 +65,15 @@ void
 PeleLM::doDiagnostics()
 {
   BL_PROFILE("PeleLMeX::doDiagnostics()");
+  // Which diagnostics run this step: the variables are derived only then
+  std::vector<bool> doDiag(m_diagnostics.size());
+  for (int n = 0; n < static_cast<int>(m_diagnostics.size()); ++n) {
+    doDiag[n] = m_diagnostics[n]->doDiag(m_cur_time, m_nstep);
+  }
+  if (std::none_of(doDiag.begin(), doDiag.end(), [](bool b) { return b; })) {
+    return;
+  }
+
   // Assemble a vector of MF containing the requested data
   amrex::Vector<std::unique_ptr<amrex::MultiFab>> diagMFVec(finestLevel() + 1);
   for (int lev{0}; lev <= finestLevel(); ++lev) {
@@ -84,9 +95,9 @@ PeleLM::doDiagnostics()
     }
   }
 
-  for (const auto& m_diagnostic : m_diagnostics) {
-    if (m_diagnostic->doDiag(m_cur_time, m_nstep)) {
-      m_diagnostic->processDiag(
+  for (int n = 0; n < static_cast<int>(m_diagnostics.size()); ++n) {
+    if (doDiag[n]) {
+      m_diagnostics[n]->processDiag(
         m_nstep, m_cur_time, GetVecOfConstPtrs(diagMFVec), m_diagVars);
     }
   }
