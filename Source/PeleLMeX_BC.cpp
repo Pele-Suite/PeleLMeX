@@ -2156,7 +2156,10 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
   // NOTE: Fluctuation data injected is refreshed only once per time step
   // (rather than per SDC iteration)
 
-  if (m_use_inlet_from_plane == 0) {
+  // Recycling fills only ghost cells outside the domain: with none (e.g. a
+  // valid-cells-only fill of the half-time state) there is nothing to do.
+  // nGrow is the same on every rank, so the early return stays collective.
+  if (m_use_inlet_from_plane == 0 || a_vel.nGrow() == 0) {
     return;
   }
 
