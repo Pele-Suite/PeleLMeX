@@ -178,9 +178,11 @@ jobs:
   # that the plot and derive code counts.
   # The sanitizer legs skip the tests labelled long (minutes of time
   # stepping, no code the others miss), which the Release legs run.
-  # Serial, building only what the tests run. The 3D EB leg frees disk
-  # space first: its sanitized -g build, the largest, most likely filled the runner's
-  # disk, which shut the runner down mid-build.
+  # Serial, building only what the tests run. No 3D EB leg: GitHub shut
+  # its runner down mid-build (exit 143) in every run, with 2 build jobs,
+  # -g1 or freed disk space, leaving no log to say what ran out. It ran one
+  # test (eb-enclosedvortex-3d), which the Release 3D EB leg runs; the
+  # 2D EB and 3D legs cover the EB and the 3D code.
   Analysis:
     needs: [Detect-Changes, Checks]
     if: needs['Detect-Changes'].outputs['has-source-changes'] == 'true'
@@ -194,9 +196,6 @@ jobs:
           "build_tests": true, "cmake_args": "-DPELE_DIM=2 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci|long"},
          {"name": "checked-3d", "label": "gcc, 3D: sanitizers and AMReX checks", "preset": "checked",
           "build_tests": true, "cmake_args": "-DPELE_DIM=3", "ctest_args": "-LE no-ci|long"},
-         {"name": "checked-3d-eb", "label": "gcc, 3D EB: sanitizers and AMReX checks", "preset": "checked",
-          "free_disk": true, "setup": "df -h /", "build_tests": true,
-          "cmake_args": "-DPELE_DIM=3 -DPELE_ENABLE_EB=ON", "ctest_args": "-LE no-ci|long"},
          {"name": "coverage-2d", "label": "gcc, 2D: coverage", "preset": "coverage",
           "build_tests": true, "ctest_args": "-LE no-ci",
           "cmake_args": "-DPELE_DIM=2 -DPELE_SAVE_GOLDS=ON -DPELE_SAVED_GOLDS_DIRECTORY=${BUILD_DIR}"}]
