@@ -394,6 +394,9 @@ else()
     # External sources against their analytic solution
     pele_add_case(NAME composition-test-${PELE_DIM}d EXE_DIR EB_ODEQty
                   CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
+    # An injection at the mean temperature holds T at T_mean (test.py)
+    pele_add_case(NAME isothermal-injection-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
     pele_add_case(NAME eb_bfs EXE_DIR EB_BackwardStepFlame CHECKS bounds conservation DOMAIN open)
     # Closed chamber (dp0/dt) with EB, filled through an EB inflow: mass
     # grows, so bounds only

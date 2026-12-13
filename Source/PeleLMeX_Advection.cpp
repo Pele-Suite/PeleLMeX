@@ -260,9 +260,12 @@ PeleLM::updateVelocity(const std::unique_ptr<AdvanceAdvData>& advData)
       Factory(lev));
   }
   constexpr int add_gradP = 1;
+  // ext_rho_implicit: the -u extrho term is Crank-Nicolson, half explicit
+  // here with u^n and half implicit in diffuseVelocity; otherwise explicit
+  const amrex::Real extRhoExplicit = m_ext_rho_implicit ? 0.5 : 1.0;
   getVelForces(
     AmrHalfTime, GetVecOfPtrs(divtau), GetVecOfPtrs(velForces), nGrow_force,
-    add_gradP);
+    add_gradP, extRhoExplicit);
 
   for (int lev = 0; lev <= finest_level; ++lev) {
 
