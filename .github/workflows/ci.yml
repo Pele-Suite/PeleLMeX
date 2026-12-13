@@ -177,7 +177,8 @@ jobs:
   # coverage run writes the final plot files, as the Release jobs do, so
   # that the plot and derive code counts.
   # The sanitizer legs skip the tests labelled long (minutes of time
-  # stepping, no code the others miss), which the Release legs run.
+  # stepping, no code the others miss), which the Release legs run; the 3D
+  # one runs 2 steps a case, not 10 (Tests/CMakeLists.txt).
   # Serial, building only what the tests run. No 3D EB leg: GitHub shut
   # its runner down mid-build (exit 143) in every run, with 2 build jobs,
   # -g1 or freed disk space, leaving no log to say what ran out. It ran one
