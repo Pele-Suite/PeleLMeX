@@ -47,8 +47,6 @@ amr.stop_time = 0.1
 amr.cfl = 0.9
 amr.derive_plot_vars = avg_pressure mag_vort mass_fractions
 
-cvode.solve_type = dense               # CVODE Linear solve type (for Newton direction) 
-ode.analytical_jacobian = 0            # Provide analytical jacobian (from Fuego) 
 
 #------------  INPUTS TO CONSTANT TRANSPORT -----------------
 transport.const_viscosity        = 0.0 

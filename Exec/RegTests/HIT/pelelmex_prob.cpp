@@ -125,7 +125,7 @@ PeleLM::readProbParm() // NOLINT(readability-make-member-function-const)
     std::ofstream ofs("initialConditions.txt", std::ofstream::out);
     amrex::Print(ofs) << "lambda0, urms0, tau \n";
     amrex::Print(ofs).SetPrecision(17)
-      << lambda0 << "," << PeleLM::prob_parm->urms0 << "," << tau << std::endl;
+      << lambda0 << "," << PeleLM::prob_parm->urms0 << "," << tau << '\n';
     ofs.close();
 
     // Read initial velocity field

@@ -68,24 +68,40 @@ pelelmex_derheatrelease(
   AMREX_ASSERT(derfab.nComp() >= dcomp + ncomp);
   AMREX_ASSERT(!a_pelelm->m_incompressible);
 
-  amrex::FArrayBox EnthFab;
-  EnthFab.resize(bx, NUM_SPECIES, amrex::The_Async_Arena());
-
+#ifdef USE_MANIFOLD_EOS
+  // The manifold parameters are not species: read HRR from the table, as
+  // PeleLM::getHeatRelease does (zero if the table has no HRR)
+  amrex::ignore_unused(reactfab);
+  const int hrr_idx = get_var_index(
+    "HRR", &a_pelelm->eos_parms.host_only_parm().manfunc_par->host_parm(),
+    false);
+  auto const& state = statefab.const_array(FIRSTSPEC);
+  auto HRR = derfab.array(dcomp);
+  auto const* leosparm = a_pelelm->eos_parms.device_parm();
+  amrex::ParallelFor(
+    bx, [state, HRR, leosparm,
+         hrr_idx] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
+      auto eos = pele::physics::PhysicsType::eos(leosparm);
+      amrex::Real rho, rhoinv, mani_vars_prim[NUM_SPECIES];
+      eos.RY2RRinvY(state.cellData(i, j, k), rho, rhoinv, mani_vars_prim);
+      amrex::Real mani_hrr = 0.0;
+      if (hrr_idx >= 0) {
+        eos.Y2GenericManifoldData(mani_vars_prim, &hrr_idx, &mani_hrr, 1);
+      }
+      HRR(i, j, k) = mani_hrr;
+    });
+#else
   auto const temp = statefab.const_array(TEMP);
-  auto const& Hi = EnthFab.array();
   auto HRR = derfab.array(dcomp);
   auto const react = reactfab.const_array();
   auto const* leosparm = a_pelelm->eos_parms.device_parm();
   amrex::ParallelFor(
-    bx, [temp, Hi, leosparm, HRR,
+    bx, [temp, leosparm, HRR,
          react] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-      getHGivenT(i, j, k, temp, Hi, leosparm);
-      HRR(i, j, k) = 0.0;
-      for (int n = 0; n < NUM_SPECIES; ++n) {
-        HRR(i, j, k) -= Hi(i, j, k, n) * react(i, j, k, n);
-      }
+      HRR(i, j, k) =
+        getHeatReleaseGivenT(temp(i, j, k), react, i, j, k, leosparm);
     });
-  amrex::Gpu::streamSynchronize();
+#endif
 }
 
 //
@@ -660,9 +676,9 @@ pelelmex_dervort(
                    uz = 0.5 * (dat_arr(i,j,k+1,0) - dat_arr(i,j,k-1,0)) * idz;
                    vz = 0.5 * (dat_arr(i,j,k+1,1) - dat_arr(i,j,k-1,1)) * idz;
                }
-               vort_arr(i,j,k,0) = (wy-vz)*(wy-vz);
-               vort_arr(i,j,k,1) = (uz-wx)*(uz-wx);
-               vort_arr(i,j,k,2) = (vx-uy)*(vx-uy);
+               vort_arr(i,j,k,0) = wy-vz;
+               vort_arr(i,j,k,1) = uz-wx;
+               vort_arr(i,j,k,2) = vx-uy;
 #endif
         }
       });
@@ -699,9 +715,9 @@ pelelmex_dervort(
 	const amrex::Real uz = 0.5 * (dat_arr(i,j,k+1,0) - dat_arr(i,j,k-1,0)) * idz;
 	const amrex::Real vz = 0.5 * (dat_arr(i,j,k+1,1) - dat_arr(i,j,k-1,1)) * idz;
 
-	vort_arr(i,j,k,0) = (wy-vz)*(wy-vz);
-	vort_arr(i,j,k,1) = (uz-wx)*(uz-wx);
-	vort_arr(i,j,k,2) = (vx-uy)*(vx-uy);
+	vort_arr(i,j,k,0) = wy-vz;
+	vort_arr(i,j,k,1) = uz-wx;
+	vort_arr(i,j,k,2) = vx-uy;
 #endif
       });
   }
@@ -999,6 +1015,8 @@ pelelmex_derQcrit(
               qcrit_arr(i, j, k) += Ohm * Ohm - Sij * Sij;
             }
           }
+          // Q = 0.5 (|Omega|^2 - |S|^2)
+          qcrit_arr(i, j, k) *= 0.5;
         }
       });
   } else
@@ -1055,6 +1073,8 @@ pelelmex_derQcrit(
             qcrit_arr(i, j, k) += Ohm * Ohm - Sij * Sij;
           }
         }
+        // Q = 0.5 (|Omega|^2 - |S|^2)
+        qcrit_arr(i, j, k) *= 0.5;
       });
   }
 #else

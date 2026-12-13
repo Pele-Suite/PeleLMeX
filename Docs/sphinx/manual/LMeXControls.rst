@@ -96,7 +96,7 @@ Time stepping parameters
     amr.stop_time     = 0.001              # Maximum simulation time [s]
     amr.max_wall_time = 1.0                # Maximum wall clock time [hr]
     amr.cfl           = 0.5                # [OPT, DEF=0.7] CFL for advection-controlled dt estimate
-    amr.fixed_dt      = 1e-6               # [OPT] optional fixed dt (override CFL condition)
+    amr.fixed_dt      = 1e-6               # [OPT] optional fixed dt (overrides the CFL and divU limits; a warning is printed each step it exceeds them)
     amr.min_dt        = 1e-11              # [OPT, DEF=1e-12] small time step size limit triggering simulation termination
     amr.init_dt       = 1e-6               # [OPT] optional initial dt (override CFL condition upon initialization)
     amr.dt_shrink     = 0.0001             # [OPT, DEF=1.0] dt factor upon initialization
@@ -118,7 +118,7 @@ IO parameters
     amr.plot_init_state  = false           # [OPT, DEF=false] Create a plot file during initialization before the initial projections
     amr.plot_per         = 0.002           # [OPT, DEF=-1] Period (time in s) for writing plot file
     amr.plot_per_exact   = 1               # [OPT, DEF=0] Flag to enforce exactly plt_per by shortening dt
-    amr.plot_file        = "plt_"          # [OPT, DEF="plt_"] Plot file prefix
+    amr.plot_file        = "plt_"          # [OPT, DEF="plt"] Plot file prefix
     amr.check_int        = 100             # [OPT, DEF=-1] Frequency (as step #) for writing checkpoint file
     amr.check_overwrite  = false           # [OPT, DEF=false] Overwrite checkpoint files with same name if present
     amr.check_per        = 0.05            # [OPT, DEF=-1] Period (time in s) for writing checkpoint file
@@ -191,11 +191,11 @@ The following list of derived variables are available in PeleLMeX:
       - NUM_ELEMENTS
       - Element mass fractions
     * - `diffcoeff`
-      - NUM_SPECIES
-      - Species mixture-averaged diffusion coefficients
+      - NUM_SPECIES (2 NUM_SPECIES with Soret)
+      - Density-weighted species diffusion coefficients :math:`\rho D_k` (`D_<spec>`); with Soret, also :math:`-\rho D_k \chi_k` (`theta_<spec>`)
     * - `lambda`
       - 1
-      - Thermal diffusivity
+      - Thermal conductivity
     * - `viscosity`
       - 1
       - Mixture viscosity
@@ -261,7 +261,7 @@ PeleLMeX algorithm
     peleLM.num_init_iter = 2               # [OPT, DEF=3] Number of iterations to get initial pressure
     peleLM.num_divu_iter = 1               # [OPT, DEF=1] Number of divU iterations to get initial dt estimate
     peleLM.do_init_proj = 1                # [OPT, DEF=1] Control over initial projection
-    peleLM.advection_scheme = Godunov_BDS  # [OPT, DEF=Godunov_PLM] Advection scheme: Godunov_PLM, Godunov_PPM or Godunov_BDS
+    peleLM.advection_scheme = Godunov_BDS  # [OPT, DEF=Godunov_PLM] Advection scheme: Godunov_PLM, Godunov_PPM, Godunov_PPM_WENOZ, Godunov_PPM_NOLIM or Godunov_BDS
     peleLM.chi_correction_type = DivuFirstIter  # [OPT, DEF=DivuEveryIter] When to compute divu for MAC proj divu constraint [DivuEveryIter, DivuFirstIter, NoDivu]
     peleLM.print_chi_convergence = 1            # [OPT, DEF=(peleLM.v > 1)] Boolean flag on whether to print size of chi correction on each SDC iter
     peleLM.incompressible = 0              # [OPT, DEF=0] Enable to run fully incompressible, scalar advance is bypassed
@@ -273,7 +273,7 @@ PeleLMeX algorithm
     peleLM.periodic_channel_dir = 2        # [OPT, DEF= -1] Required if do_periodic_channel != 0. Direction to apply pressure gradient.
     peleLM.closed_chamber = 0              # [OPT] Override the automatic detection of closed chamber (based on Outflow(s))
     peleLM.floor_species = 0               # [OPT, DEF=0] Crudely enforce mass fraction positivity
-    peleLM.deltaT_verbose = 0              # [OPT, DEF=0] Verbose of the deltaT iterative solve algorithm
+    peleLM.deltaT_verbose = 0              # [OPT, DEF=max(peleLM.v-1,0)] Verbose of the deltaT iterative solve algorithm
     peleLM.deltaT_iterMax = 5              # [OPT, DEF=10] Maximum number of deltaT iterations
     peleLM.deltaT_tol = 1e-10              # [OPT, DEF=1.e-10] Tolerance of the deltaT solve
     peleLM.evaluate_vars =...              # [OPT, DEF=""] In evaluate mode, list unitTest: diffTerm, divU, instRR, transportCC
@@ -313,8 +313,8 @@ PeleLMeX algorithm
     peleLM.a.Schmidt = 0.7                 # [OPT, DEF = -1] Schmidt number for auxiliary variable. If unspecified or negative, assumed to diffuse with unity Lewis number.
 
     peleLM.user_defined_ext_sources = 0    # [OPT, DEF=0] Enable user defined source terms. Requires local ProblemSpecificFunctions.cpp.
-    peleLM.ext_sources_SDC = 1             # [OPT, DEF=1 if sdc_iterMax >= 2 and user defined, spark or variance sources are active, else 0] Re-evaluate the user defined, spark and variance sources at t^{n+1,k} in each SDC iteration and use 0.5(S^n + S^{n+1,k}) (requires sdc_iterMax >= 2 and low Mach, otherwise ignored); set to 0 to keep S^n over the step; spray, soot and radiation sources stay at S^n. modify_ext_sources is then also called at t^{n+1} with state_old = state_new = the t^{n+1,k} iterate, so user sources must depend only on the time and state passed in.
-                                           # Independently of ext_sources_SDC, when user defined, spray or soot sources are active (low Mach), the -u extrho term of the velocity forcing is treated Crank-Nicolson: half with u^n, half implicitly in the velocity diffusion solve
+    peleLM.ext_sources_SDC = 1             # [OPT, DEF=1 if sdc_iterMax >= 2 and user defined or spark sources or a Manifold variance are active, else 0] Re-evaluate the user defined, spark and variance sources at t^{n+1,k} in each SDC iteration and use 0.5(S^n + S^{n+1,k}) (requires sdc_iterMax >= 2 and low Mach, otherwise ignored); set to 0 to keep S^n over the step; spray, soot and radiation sources stay at S^n. modify_ext_sources is then also called at t^{n+1} with state_old = state_new = the t^{n+1,k} iterate, so user sources must depend only on the time and state passed in. Independently of ext_sources_SDC, the user defined and spark sources are also evaluated at t = 0 (modify_ext_sources with state_old = state_new = the initial state) for the divU of the initial projection.
+    peleLM.ext_rho_implicit = 0            # [OPT, DEF=0] Low Mach: treat the -u extrho term of the velocity forcing (the momentum carried by an external mass source, e.g. spray evaporation) Crank-Nicolson, half with u^n and half implicitly in the velocity diffusion solve, instead of explicitly with u^n; mass sinks (extrho < 0) stay explicit
     peleLM.add_variance_sources = 1        # [OPT, DEF=1] (only relevant for Manifold EOS) include production/dissipation for variances if present in model
 
 The first SDC iteration uses the previous step's time-averaged reaction rate
@@ -354,15 +354,16 @@ Transport coefficients and LES
     peleLM.les_cs_smag = 0.18              # [OPT, DEF=0.18] If using Smagorinsky LES model, provides model coefficient
     peleLM.les_cm_wale = 0.60              # [OPT, DEF=0.60] If using WALE LES model, provides model coefficient
     peleLM.les_cs_sigma = 1.35             # [OPT, DEF=1.35] If using Sigma LES model, provides model coefficient
-    peleLM.les_v = 0                       # [OPT, DEF=0] Verbosity level for LES model
+    peleLM.les_v = 0                       # [OPT, DEF=peleLM.v] Verbosity level for LES model
     peleLM.plot_les = 0                    # [OPT, DEF=0] If doing LES, whether to plot the turbulent viscosity
     transport.use_soret = 0                # [OPT, DEF=0] Compute diffusion including the Soret effect (note, this option is inherited from PelePhysics)
 
 .. note::
-   When using the Soret effect, boundary condition corrections are needed at isothermal boundaries,
-   which are not fully supported. Currently a correction for all terms except the wbar term
-   is applied at isothermal domain boundaries (this is likely sufficient), while no corrections are applied
-   at isothermal embedded boundaries (so use caution for isothermal EBs with Soret diffusion active).
+   When using the Soret effect, boundary condition corrections are needed at isothermal boundaries.
+   At isothermal domain boundaries, the species wall gradients are set so that the Soret flux, and the
+   wbar flux when ``peleLM.use_wbar`` is on, cancel and no species mass crosses the wall (see
+   :ref:`ssec:soretIsothermal` for the formulation). No corrections are
+   applied at isothermal embedded boundaries (so use caution for isothermal EBs with Soret diffusion active).
 
 
 .. _ssec:meshMappingParameters:
@@ -467,8 +468,10 @@ where :math:`\mathbf{u}_{\text{target}}` is the prescribed inflow profile from
 ``bcnormal`` and :math:`\langle \cdot \rangle` denotes a running average over
 samples taken at every timestep. The mean-flow profile must still be set by
 the user through the standard ``Inflow`` boundary condition; this feature only
-supplies the bracketed fluctuation. The running mean is preserved in
-checkpoints and restored across restarts.
+supplies the bracketed fluctuation. The running mean, and the fluctuation the
+next step injects, are preserved in checkpoints and restored across restarts,
+so that a restarted run continues as the unbroken run would (a checkpoint from
+before the fluctuation was saved restarts with none for the first step).
 
 Alternatively, ``peleLM.recycling_mode = full`` injects the entire sampled
 velocity, :math:`\mathbf{u}_{\text{inlet}}(t) = \gamma(t)\,

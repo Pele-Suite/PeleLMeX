@@ -180,11 +180,13 @@ PeleLM::getDensityVect(const TimeStamp a_time)
     }
   } else {
     for (int lev = 0; lev <= finest_level; ++lev) {
+      // Valid cells only: the half-time density is a coefficient (velocity
+      // diffusion, projection), read where it is defined
       const amrex::Real time = getTime(lev, a_time);
       r.push_back(
         std::make_unique<amrex::MultiFab>(
-          grids[lev], dmap[lev], 1, m_nGrowState));
-      fillpatch_density(lev, time, *(r[lev]), 0, m_nGrowState);
+          grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev)));
+      fillpatch_density(lev, time, *(r[lev]), 0, 0);
     }
   }
   return r;
@@ -691,6 +693,10 @@ PeleLM::averageDownConservedDensities(const TimeStamp a_time)
 void
 PeleLM::averageDownReaction()
 {
+  // I_R is only allocated when reactions are on
+  if (m_do_react == 0) {
+    return;
+  }
   for (int lev = finest_level; lev > 0; --lev) {
     auto* ldataRFine_p = getLevelDataReactPtr(lev);
     auto* ldataRCrse_p = getLevelDataReactPtr(lev - 1);

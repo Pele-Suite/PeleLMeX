@@ -25,14 +25,9 @@ PeleLM::getVelForces(
   const int has_divTau = static_cast<int>(!a_divTau.empty());
 
   for (int lev = 0; lev <= finest_level; ++lev) {
-    if (has_divTau != 0) {
-      getVelForces(
-        a_time, lev, a_divTau[lev], a_velForce[lev], add_gradP,
-        a_extRhoExplicit);
-    } else {
-      getVelForces(
-        a_time, lev, nullptr, a_velForce[lev], add_gradP, a_extRhoExplicit);
-    }
+    getVelForces(
+      a_time, lev, (has_divTau != 0) ? a_divTau[lev] : nullptr, a_velForce[lev],
+      add_gradP, a_extRhoExplicit);
   }
 
   // FillPatch forces
@@ -51,9 +46,21 @@ PeleLM::getVelForces(
   const amrex::Real a_extRhoExplicit)
 {
 
-  // Get level data
-  // TODO: the 1 here bypass getting halftime vel and return oldtime vel
-  auto* ldata_p = getLevelDataPtr(lev, a_time, 1);
+  // State at a_time: at half time only the state is needed, so fill it into
+  // a temporary rather than building a whole half-time LevelData. Valid
+  // cells only (the forces are computed there), except with plasma, where
+  // the Lorentz force takes a gradient of phiV
+#ifdef PELE_USE_PLASMA
+  const int nGrowHalf = m_nGrowState;
+#else
+  const int nGrowHalf = 0;
+#endif
+  std::unique_ptr<amrex::MultiFab> stateHalf;
+  if (a_time == AmrHalfTime) {
+    stateHalf = fillPatchState(lev, getTime(lev, a_time), nGrowHalf);
+  }
+  const amrex::MultiFab& state =
+    stateHalf ? *stateHalf : getLevelDataPtr(lev, a_time)->state;
 
   // Get gradp: if m_t_old < 0.0, we are during initialization -> only NewTime
   // data initialized at this point
@@ -71,7 +78,7 @@ PeleLM::getVelForces(
   const auto gp0 = m_background_gp;
   const int ps_dir = m_ctrl_flameDir;
 
-  auto const& state_ma = ldata_p->state.const_arrays();
+  auto const& state_ma = state.const_arrays();
   auto const& ext_ma = m_extSource[lev]->const_arrays();
   auto const& force_ma = a_velForce->arrays();
 
@@ -85,17 +92,16 @@ PeleLM::getVelForces(
       amrex::Array4<amrex::Real const> rho(state_ma[box_no], DENSITY);
       amrex::Array4<amrex::Real const> extrho(ext_ma[box_no], DENSITY);
       // Incompressible: no density in the state and no mass source, so
-      // point rho/extrho at something and drop the -u extrho term
-      amrex::Real extRhoExplicit = a_extRhoExplicit;
+      // point rho/extrho at something (makeVelForce does not read them)
       if (is_incomp != 0) {
         rho = vel;
         extrho = extmom;
-        extRhoExplicit = 0.0;
       }
       // background gp, pseudo grav, ext sources
       makeVelForce(
         i, j, k, is_incomp, rho_incomp, pseudo_gravity, ps_dir, grav, gp0,
-        dV_control, vel, rho, extmom, extrho, extRhoExplicit, force_ma[box_no]);
+        dV_control, vel, rho, extmom, extrho, a_extRhoExplicit,
+        force_ma[box_no]);
     });
   amrex::Gpu::streamSynchronize();
 
@@ -137,14 +143,14 @@ PeleLM::getVelForces(
       amrex::FArrayBox DummyFab(bx, 1);
       const auto& rho_arr = (m_incompressible != 0)
                               ? DummyFab.array()
-                              : ldata_p->state.const_array(mfi, DENSITY);
+                              : state.const_array(mfi, DENSITY);
       const auto& force_arr = a_velForce->array(mfi);
 #ifdef PELE_USE_PLASMA
       const auto& rhoY_arr = (m_incompressible != 0)
                                ? DummyFab.array()
-                               : ldata_p->state.const_array(mfi, FIRSTSPEC);
-      const auto& phiV_arr = ldata_p->state.const_array(mfi, PHIV);
-      const auto& ne_arr = ldata_p->state.const_array(mfi, NE);
+                               : state.const_array(mfi, FIRSTSPEC);
+      const auto& phiV_arr = state.const_array(mfi, PHIV);
+      const auto& ne_arr = state.const_array(mfi, NE);
       addLorentzVelForces(lev, bx, time, force_arr, rhoY_arr, phiV_arr, ne_arr);
       if (m_do_turbulent_forcing)
 #endif
@@ -924,7 +930,10 @@ PeleLM::getExternalSources(
     return;
   }
 
+  // extSrc_n/np1 are allocated with diffData; the frozen snapshot only
+  // when a frozen source is active
   auto& frozen = diffData->extSrc_frozen;
+  AMREX_ASSERT(frozen.empty() && !diffData->extSrc_n.empty());
   // m_extSource is zero on entry: snapshot the frozen part on its own
   if (addFrozenExternalSources(is_initIter, a_timestamp_old)) {
     for (int lev = 0; lev <= finest_level; ++lev) {
@@ -932,23 +941,17 @@ PeleLM::getExternalSources(
       frozen.emplace_back(
         grids[lev], dmap[lev], NVAR, ext.nGrowVect(), amrex::MFInfo(),
         *m_factory[lev]);
-      amrex::MultiFab::Copy(frozen[lev], ext, 0, 0, NVAR, ext.nGrowVect());
+      std::swap(frozen[lev], ext);
       ext.setVal(0.0);
     }
   }
   assembleExternalSources(
     is_initIter, a_timestamp_old, a_timestamp_new, &frozen);
+  // extSrc_np1 is filled by the first updateExternalSourcesSDC
   for (int lev = 0; lev <= finest_level; ++lev) {
     const auto& ext = *m_extSource[lev];
-    diffData->extSrc_n.emplace_back(
-      grids[lev], dmap[lev], NVAR, ext.nGrowVect(), amrex::MFInfo(),
-      *m_factory[lev]);
     amrex::MultiFab::Copy(
       diffData->extSrc_n[lev], ext, 0, 0, NVAR, ext.nGrowVect());
-    // Filled by the first updateExternalSourcesSDC
-    diffData->extSrc_np1.emplace_back(
-      grids[lev], dmap[lev], NVAR, ext.nGrowVect(), amrex::MFInfo(),
-      *m_factory[lev]);
   }
 }
 
@@ -984,6 +987,59 @@ PeleLM::addFrozenExternalSources(
   return added;
 }
 
+// divU for the initial projection(s), with the external sources already
+// active at t^0. Otherwise u^0 misses the flow they drive, and the velocity
+// advection of the first step imprints an O(dt) error that the projections
+// do not remove. Only the sources that can be evaluated at an instant are
+// included; the spray, soot and radiation sources span a step. The variance
+// sources need the turbulent viscosity at the old time, which is not set up
+// yet.
+void
+PeleLM::calcInitDivU(const amrex::Real a_dt)
+{
+  constexpr int is_initialization = 1;
+  constexpr int computeDiffusionTerm = 1;
+  constexpr int do_avgDown = 1;
+  // Light version of the diffusion data container
+  auto diffData = std::make_unique<AdvanceDiffData>(
+    finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux,
+    is_initialization);
+
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    m_extSource[lev]->setVal(0.0);
+  }
+  if (m_n_sparks > 0) {
+    addSpark(AmrNewTime);
+  }
+  addUserExternalSources(AmrNewTime, AmrNewTime, a_dt);
+
+  calcDivU(
+    is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime, diffData,
+    GetVecOfConstPtrs(m_extSource));
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    m_extSource[lev]->setVal(0.0);
+  }
+}
+
+// ProblemSpecificFunctions::modify_ext_sources on every level
+void
+PeleLM::addUserExternalSources(
+  const PeleLM::TimeStamp a_timestamp_eval,
+  const PeleLM::TimeStamp a_timestamp_new,
+  const amrex::Real a_dt)
+{
+  if (!m_user_defined_ext_sources) {
+    return;
+  }
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    auto* ldata_p_eval = getLevelDataPtr(lev, a_timestamp_eval);
+    auto* ldata_p_new = getLevelDataPtr(lev, a_timestamp_new);
+    ProblemSpecificFunctions::modify_ext_sources(
+      getTime(lev, a_timestamp_eval), a_dt, ldata_p_eval->state,
+      ldata_p_new->state, m_extSource[lev], geom[lev].data(), prob_parm_d);
+  }
+}
+
 // Add the external sources evaluated from the a_timestamp_eval state into
 // m_extSource. a_frozen: nullptr computes the frozen sources, otherwise its
 // (possibly empty) stored snapshot is added instead.
@@ -1007,16 +1063,7 @@ PeleLM::assembleExternalSources(
     }
   }
   addScalarVarianceSources(a_timestamp_eval);
-
-  if (m_user_defined_ext_sources) {
-    for (int lev = 0; lev <= finest_level; ++lev) {
-      auto* ldata_p_eval = getLevelDataPtr(lev, a_timestamp_eval);
-      auto* ldata_p_new = getLevelDataPtr(lev, a_timestamp_new);
-      ProblemSpecificFunctions::modify_ext_sources(
-        getTime(lev, a_timestamp_eval), m_dt, ldata_p_eval->state,
-        ldata_p_new->state, m_extSource[lev], geom[lev].data(), prob_parm_d);
-    }
-  }
+  addUserExternalSources(a_timestamp_eval, a_timestamp_new, m_dt);
 }
 
 // ext_sources_SDC: S^{n+1,k} from the new state into diffData->extSrc_np1,

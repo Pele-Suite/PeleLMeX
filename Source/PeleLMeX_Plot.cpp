@@ -891,17 +891,23 @@ PeleLM::WriteCheckPointFile()
     }
 
     // Per-level recycling-plane running mean (only when active and seeded;
-    // fluctuations mode only, matching the header block in WriteHeader).
+    // fluctuations mode only, matching the header block in WriteHeader), and
+    // the fluctuation the next step injects: it was computed from the
+    // running mean before its last update, so the restart cannot rebuild it.
     if (
       (m_use_inlet_from_plane != 0) &&
       (m_recycling_mode == RecyclingMode::Fluctuations) &&
       m_inlet_recycling.initialized &&
-      lev < static_cast<int>(m_inlet_recycling.mean_src.size()) &&
+      static_cast<int>(m_inlet_recycling.mean_src.size()) >= finest_level + 1 &&
       m_inlet_recycling.mean_src[lev]) {
       amrex::VisMF::Write(
         *m_inlet_recycling.mean_src[lev],
         amrex::MultiFabFileFullPrefix(
           lev, checkpointname, level_prefix, "recycle_mean"));
+      amrex::VisMF::Write(
+        *m_inlet_recycling.fluct_src[lev],
+        amrex::MultiFabFileFullPrefix(
+          lev, checkpointname, level_prefix, "recycle_fluct"));
     }
   }
 #ifdef PELE_USE_SPRAY
@@ -989,7 +995,7 @@ PeleLM::ReadCheckPointFile()
   {
     std::istringstream lis(line);
     int i = 0;
-    while (lis >> word) {
+    while (i < AMREX_SPACEDIM && lis >> word) {
       prob_lo[i++] = std::stod(word);
     }
   }
@@ -999,7 +1005,7 @@ PeleLM::ReadCheckPointFile()
   {
     std::istringstream lis(line);
     int i = 0;
-    while (lis >> word) {
+    while (i < AMREX_SPACEDIM && lis >> word) {
       prob_hi[i++] = std::stod(word);
     }
   }
@@ -1168,6 +1174,7 @@ PeleLM::ReadCheckPointFile()
     (m_recycling_mode == RecyclingMode::Fluctuations);
   if (have_recycling_chk && recycling_fluct_active) {
     buildRecyclingPlaneStorage();
+    bool missing_fluct = false;
     for (int lev = 0; lev <= finest_level; ++lev) {
       if (
         lev < static_cast<int>(chk_recycling_ba.size()) &&
@@ -1183,7 +1190,24 @@ PeleLM::ReadCheckPointFile()
                       lev, m_restart_chkfile, level_prefix, "recycle_mean"));
         m_inlet_recycling.mean_src[lev]->ParallelCopy(
           chk_mean, 0, 0, AMREX_SPACEDIM);
+        // The fluctuation the first step after the restart injects; a
+        // checkpoint written before it was saved has none, and that step
+        // then injects no fluctuation (buildRecyclingPlaneStorage zeroes it)
+        const std::string fluct_file = amrex::MultiFabFileFullPrefix(
+          lev, m_restart_chkfile, level_prefix, "recycle_fluct");
+        if (amrex::VisMF::Exist(fluct_file)) {
+          amrex::VisMF::Read(chk_mean, fluct_file);
+          m_inlet_recycling.fluct_src[lev]->ParallelCopy(
+            chk_mean, 0, 0, AMREX_SPACEDIM);
+        } else {
+          missing_fluct = true;
+        }
       }
+    }
+    if (missing_fluct) {
+      amrex::Print() << "WARNING: the checkpoint has no recycling-plane "
+                     << "fluctuation (recycle_fluct): the first step after "
+                     << "the restart injects none.\n";
     }
     m_inlet_recycling.initialized = true;
     m_inlet_recycling.n_samples = chk_recycling_n_samples;
@@ -1367,6 +1391,12 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   } else if (idT < 0) {
     amrex::Abort("Couldn't find temperature in pltfile");
   }
+#ifdef PELE_USE_PLASMA
+  if (inE < 0 || iPhiV < 0) {
+    amrex::Print() << "WARNING: nE and/or phiV not found in pltfile, "
+                      "missing fields are initialised to zero\n";
+  }
+#endif
   if (m_verbose > 0) {
     amrex::Print() << " " << nSpecPlt
                    << " species found in pltfile, starting with "
@@ -1466,12 +1496,17 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
     }
 
 #ifdef PELE_USE_PLASMA
-    // nE
-    pltData.fillPatchFromPlt(
-      source_plt_level, geom[a_lev], inE, NE, 1, ldata_p->state);
-    // phiV
-    pltData.fillPatchFromPlt(
-      source_plt_level, geom[a_lev], iPhiV, PHIV, 1, ldata_p->state);
+    // nE and phiV, zero when absent from the pltfile
+    const std::array<std::pair<int, int>, 2> plasmaFields{
+      {{inE, NE}, {iPhiV, PHIV}}};
+    for (const auto& [iPlt, comp] : plasmaFields) {
+      if (iPlt >= 0) {
+        pltData.fillPatchFromPlt(
+          source_plt_level, geom[a_lev], iPlt, comp, 1, ldata_p->state);
+      } else {
+        ldata_p->state.setVal(0.0, comp, 1, ldata_p->state.nGrow());
+      }
+    }
 #endif
 #ifdef PELE_USE_SOOT
     if (do_soot_solve) {
@@ -1520,13 +1555,14 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   ldata_p->press.setVal(0.0);
   ldata_p->gp.setVal(0.0);
 
-  ProbParm const* lprobparm = prob_parm_d;
+  // The uses of prob_parm below are on the host: the host copy, not
+  // prob_parm_d
 
   // If m_do_patch_flow_variables is set as true, call user-defined function to
   // patch flow variables
   if (m_do_patch_flow_variables) {
     ProblemSpecificFunctions::patchFlowVariables(
-      geom[a_lev], *lprobparm, ldata_p->state);
+      geom[a_lev], *prob_parm, ldata_p->state);
   }
 
   // Enforce rho and rhoH consistent with temperature and mixture
@@ -1534,7 +1570,7 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   // sum of Ys = 1 -> use N2 in the following if N2 is present
   auto const& state_ma = ldata_p->state.arrays();
   auto const* leosparm = eos_parms.device_parm();
-  const amrex::Real P_cgs = m2c::P(lprobparm->P_mean);
+  const amrex::Real P_cgs = m2c::P(prob_parm->P_mean);
 
   amrex::ParallelFor(
     ldata_p->state, [state_ma, P_cgs, eosparm = leosparm] AMREX_GPU_DEVICE(
@@ -1545,16 +1581,16 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
       amrex::Array4<amrex::Real> rhoH(state_ma[box_no], RHOH);
       amrex::Array4<amrex::Real> temp(state_ma[box_no], TEMP);
       amrex::Real massfrac[NUM_SPECIES] = {0.0};
-      amrex::Real sumYs = 0.0;
       for (int n = 0; n < NUM_SPECIES; ++n) {
         massfrac[n] = rhoY(i, j, k, n);
+      }
 #ifdef N2_ID
+      amrex::Real sumYs = 0.0;
+      for (int n = 0; n < NUM_SPECIES; ++n) {
         if (n != N2_ID) {
           sumYs += massfrac[n];
         }
-#endif
       }
-#ifdef N2_ID
       massfrac[N2_ID] = 1.0 - sumYs;
 #endif
       // Get density
@@ -1686,7 +1722,7 @@ PeleLM::coarsenLevelFromPlt(
   // Fill species
   int nSpecPlt = 0;
   for (const auto& var : plt_vars) {
-    if (var.substr(0, 2) == "Y(") {
+    if (var.starts_with("Y(")) {
       nSpecPlt++;
     }
   }
@@ -1795,10 +1831,12 @@ PeleLM::addLevelVelocityDataFromPlt(int a_lev, const std::string& a_velPltFile)
   auto* ldata_p = getLevelDataPtr(a_lev, AmrNewTime);
 
   // load data from plot file
-  amrex::BoxArray tmpVelBA(ldata_p->state.boxArray());
-  amrex::DistributionMapping tmpVelDM(tmpVelBA);
+  // On the state's DistributionMapping: MultiFab::Add below pairs the two
+  // MultiFabs box by box through the state's MFIter
   int nGrow0(0), sComp0(0);
-  amrex::MultiFab tmpVel(tmpVelBA, tmpVelDM, AMREX_SPACEDIM, nGrow0);
+  amrex::MultiFab tmpVel(
+    ldata_p->state.boxArray(), ldata_p->state.DistributionMap(), AMREX_SPACEDIM,
+    nGrow0);
   pltData.fillPatchFromPlt(
     a_lev, geom[a_lev], idXvel, sComp0, AMREX_SPACEDIM, tmpVel);
   // scale the velocity

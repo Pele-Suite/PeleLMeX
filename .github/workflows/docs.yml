@@ -13,44 +13,20 @@ on:
        - 'Docs/**'
        - '.github/workflows/docs.yml'
 
+permissions:
+  contents: read
+
 jobs:
+  # PelePhysics' docs workflow, shared with PelePhysics and PeleC: Sphinx
+  # with -W (warnings fail the build, annotated on the .rst files), and on
+  # a development push the site goes to GitHub Pages (Settings > Pages >
+  # Source: GitHub Actions). Docs/CMakeLists.txt builds the site in html/.
+  # The ref is the PelePhysics submodule's commit: bump the two together.
   Docs:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-      - name: Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.x'
-      - name: Dependencies
-        run: |
-          #Currently ignoring doxygen
-          #export DEBIAN_FRONTEND=noninteractive
-          #sudo apt-get update
-          #sudo apt-get install -y --no-install-recommends doxygen graphviz
-          python -m pip install --upgrade pip
-          pip install sphinx sphinx_rtd_theme
-      - name: Configure
-        run: cmake -B${{runner.workspace}}/build-docs ${{github.workspace}}/Docs
-      - name: Build
-        working-directory: ${{runner.workspace}}/build-docs
-        run:  |
-           echo "::add-matcher::.github/problem-matchers/sphinx.json"
-           cmake --build ${{runner.workspace}}/build-docs 2>&1 | tee -a build-output.txt
-           touch ${{runner.workspace}}/build-docs/html/manual/html/.nojekyll
-      - name: Report
-        working-directory: ${{runner.workspace}}/build-docs
-        run: |
-          echo "::add-matcher::.github/problem-matchers/sphinx.json"
-          egrep "WARNING:|Warning:|warning:|ERROR:|Error:|error:" build-output.txt | sort | uniq | \
-            awk 'BEGIN{i=0}{print $0}{i++}END{print "Warnings: "i}' > build-output-warnings.txt
-          cat build-output-warnings.txt
-          exit $(tail -n 1 build-output-warnings.txt | awk '{print $2}')
-      - name: Deploy
-        if: github.event_name == 'push' && github.ref == 'refs/heads/development'
-        uses: JamesIves/github-pages-deploy-action@releases/v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          branch: gh-pages
-          folder: ${{runner.workspace}}/build-docs/html
-          single-commit: true
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-docs.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
+    with:
+      site: html

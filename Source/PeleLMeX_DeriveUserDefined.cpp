@@ -11,7 +11,7 @@
 amrex::Vector<std::string>
 pelelmex_setuserderives()
 {
-  return {"derUserDefine_null"}; // var_names;
+  return {"derUserDefine_null"};
 }
 
 //

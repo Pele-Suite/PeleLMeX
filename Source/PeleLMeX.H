@@ -3,6 +3,9 @@
 
 // PeleLMeX includes
 #include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
 
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
@@ -60,8 +63,6 @@ class SprayParticleContainer;
 class SootModel;
 #endif
 
-class BPatch;
-
 const std::string PrettyLine = " " + std::string(78, '=') + "\n";
 
 class PeleLM : public amrex::AmrCore
@@ -75,6 +76,11 @@ public:
 
   // destructor
   ~PeleLM() override;
+
+  PeleLM(const PeleLM&) = delete;
+  PeleLM& operator=(const PeleLM&) = delete;
+  PeleLM(PeleLM&&) = delete;
+  PeleLM& operator=(PeleLM&&) = delete;
 
   // Setup function
   void Setup();
@@ -134,6 +140,7 @@ public:
 
   // ReadParameters
   void readParameters();
+  void setupExtSourcesSDC();
 
   // ReadIOParameters
   void readIOParameters();
@@ -192,7 +199,8 @@ public:
       const int a_nAux,
       const int a_nGrowState,
       const int a_use_soret,
-      const int a_do_les);
+      const int a_do_les,
+      const LevelData* a_shareDiffusivity = nullptr);
 
     // cell-centered state multifabs
     amrex::MultiFab
@@ -210,7 +218,10 @@ public:
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
       visc_turb_fc; // Turbulent Viscosity (dim:)
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
-      lambda_turb_fc;            // Turbulent thermal conductivity (dim:)
+      lambda_turb_fc; // Turbulent thermal conductivity (dim:)
+    // Diffusivities. The old-time level data aliases the new-time ones (see
+    // a_shareDiffusivity): the old-time values are read only at the start
+    // of a step, before calcDiffusivity(AmrNewTime) would overwrite them
     amrex::MultiFab diff_cc;     // Diffusivity (dim:NUM_SPECIES+2)
     amrex::MultiFab diff_aux_cc; // Diffusivity of auxiliaries (dim:m_nAux)
 #ifdef PELE_USE_PLASMA
@@ -251,11 +262,14 @@ public:
       const amrex::Vector<amrex::DistributionMapping>& dm,
       const amrex::Vector<std::unique_ptr<amrex::FabFactory<amrex::FArrayBox>>>&
         factory,
-      const int a_nGrowAdv,
       const int a_use_wbar,
       const int a_use_soret,
       const int a_nAux,
-      const int is_init = 0);
+      const int is_init = 0,
+      const bool a_ext_sources_SDC = false,
+      const int a_nGrowExt = 0);
+    // The diffusion terms have no ghost cells: they are computed and read on
+    // valid cells only
     amrex::Vector<amrex::MultiFab> Dn;   // Diffusion term t^n
     amrex::Vector<amrex::MultiFab> Dnp1; // Diffusion term t^(n+1,k)
     amrex::Vector<amrex::MultiFab> Dhat; // Diffusion term t^(n+1,k+1)
@@ -630,13 +644,22 @@ public:
     const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
       a_auxfluxes);
 
-  void correctIsothermalBoundary(
+  /**
+   * \brief Species boundary data for the diffusion operators with Soret and
+   * isothermal domain walls: Y in the ghost cells, except on isothermal walls
+   * where they hold the normal gradients that cancel the wall species fluxes
+   * (inhomogeneous Neumann). Empty when there are no such walls.
+   * \param a_time state time
+   * \param a_soretfluxes Soret fluxes at a_time
+   * \param a_wbarfluxes lagged Wbar fluxes, or empty to use the Wbar flux of
+   *        the imposed gradients themselves (isothermalWallGradients)
+   */
+  amrex::Vector<amrex::MultiFab> isothermalSpeciesBoundary(
     const PeleLM::TimeStamp a_time,
-    const amrex::Vector<amrex::MultiFab*>& a_spec_boundary,
     const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
-      a_wbarfluxes,
+      a_soretfluxes,
     const amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>>&
-      a_soretfluxes);
+      a_wbarfluxes);
 
   /**
    * \brief Compute the explicit cell-centered diffusion term on all levels
@@ -783,24 +806,6 @@ public:
    * TensorOp. Always act on New time data and include Crank Nicholson factor
    */
   void diffuseVelocity();
-
-  // Whether the -u extrho external momentum source is split Crank-Nicolson
-  // between updateVelocity and the implicit velocity solve: low Mach runs
-  // with a source that can add mass (user defined, spray, soot)
-  [[nodiscard]] bool useImplicitExtRho() const
-  {
-    if (m_incompressible != 0) {
-      return false;
-    }
-    bool mass_source = m_user_defined_ext_sources;
-#ifdef PELE_USE_SPRAY
-    mass_source = mass_source || do_spray_particles;
-#endif
-#ifdef PELE_USE_SOOT
-    mass_source = mass_source || do_soot_solve;
-#endif
-    return mass_source;
-  }
 
   /**
    * \brief Return LinOpBC for the scalar diffusion operator
@@ -1011,6 +1016,7 @@ public:
   bool m_user_defined_ext_sources;
   bool m_plot_extSource;
   bool m_ext_sources_SDC;
+  bool m_ext_rho_implicit = false;
   bool m_add_variance_sources;
   void getExternalSources(
     const int is_initIter,
@@ -1020,6 +1026,13 @@ public:
 
   bool addFrozenExternalSources(
     const int is_initIter, const PeleLM::TimeStamp a_timestamp);
+
+  // External sources at t^0 into m_extSource, for the initial divU
+  void calcInitDivU(amrex::Real a_dt);
+  void addUserExternalSources(
+    const PeleLM::TimeStamp a_timestamp_eval,
+    const PeleLM::TimeStamp a_timestamp_new,
+    const amrex::Real a_dt);
 
   void assembleExternalSources(
     const int is_initIter,
@@ -1074,13 +1087,15 @@ public:
    * using the one already precompute and available in diffData
    * \param a_time state time to work with
    * \param diffData container for the diffusion terms
+   * \param a_extSrc external sources at a_time (extRhoY, extRhoH used)
    */
   void calcDivU(
     const int is_init,
     const int computeDiff,
     const int do_avgDown,
     const PeleLM::TimeStamp a_time,
-    const std::unique_ptr<AdvanceDiffData>& diffData);
+    const std::unique_ptr<AdvanceDiffData>& diffData,
+    const amrex::Vector<const amrex::MultiFab*>& a_extSrc);
 
   /**
    * \brief Compute the pressure drift term using RhoRT and
@@ -1179,9 +1194,6 @@ public:
     const amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM>& a_fluxes,
     const amrex::Geometry& a_geom,
     const amrex::Real& a_factor = 1.0);
-  void addUmacFluxes(
-    const std::unique_ptr<AdvanceAdvData>& advData,
-    const amrex::Geometry& a_geom);
   void openTempFile();
   void closeTempFile();
   bool doTemporalsNow() const;
@@ -2003,6 +2015,23 @@ public:
 
   LevelData* getLevelDataPtr(
     const int lev, const PeleLM::TimeStamp a_time, const int useUmac = 0);
+
+  // New and old level data for a level, {new, old}: the old shares the new's
+  // diffusivity storage
+  std::pair<std::unique_ptr<LevelData>, std::unique_ptr<LevelData>>
+  makeLevelData(
+    const amrex::BoxArray& ba,
+    const amrex::DistributionMapping& dm,
+    const amrex::FabFactory<amrex::FArrayBox>& fact) const
+  {
+    auto newData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les));
+    auto oldData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les), newData.get());
+    return {std::move(newData), std::move(oldData)};
+  }
   LevelDataReact* getLevelDataReactPtr(const int lev);
 
   amrex::Real getTime(const int lev, const PeleLM::TimeStamp a_time) const
@@ -2231,13 +2260,13 @@ public:
 #ifdef PELE_USE_SOOT
   // Soot parameters
   SootModel* soot_model = nullptr;
-  bool do_soot_solve;
+  bool do_soot_solve = true;
 #endif
 
 #ifdef PELE_USE_RADIATION
   // Radiation parameters
   std::unique_ptr<PeleRad::Radiation> rad_model;
-  bool do_rad_solve;
+  bool do_rad_solve = false;
 #endif
 
   // Active controller
@@ -2564,8 +2593,8 @@ public:
   int m_do_massBalance = 0;
   int m_do_energyBalance = 0;
   int m_do_speciesBalance = 0;
-  amrex::Real m_massOld;
-  amrex::Real m_massNew;
+  amrex::Real m_massOld = 0.0;
+  amrex::Real m_massNew = 0.0;
   amrex::Real m_RhoHOld;
   amrex::Real m_RhoHNew;
   amrex::Array<amrex::Real, NUM_SPECIES> m_RhoYOld;
@@ -2574,7 +2603,6 @@ public:
   amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM> m_domainRhoHFlux;
   amrex::Real m_domainRhoHFluxEB = 0.0;
   amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM * NUM_SPECIES> m_domainRhoYFlux;
-  amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM> m_domainUmacFlux;
 
   std::ofstream tmpStateFile;
   std::ofstream tmpExtremasFile;
@@ -2652,7 +2680,8 @@ public:
   //-----------------------------------------------------------------------------
   // Linear Solvers
   std::unique_ptr<DiffusionOp> m_diffusion_op;
-  std::unique_ptr<DiffusionOp> m_mcdiffusion_op;
+  // Multi-component diffusion operators, by number of components
+  std::map<int, std::unique_ptr<DiffusionOp>> m_mcdiffusion_op;
   std::unique_ptr<DiffusionTensorOp> m_diffusionTensor_op;
   std::unique_ptr<Hydro::MacProjector> macproj;
   int m_macProjNeedReset{0};

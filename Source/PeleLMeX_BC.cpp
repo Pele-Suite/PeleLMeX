@@ -267,12 +267,14 @@ PeleLM::setBoundaryConditions()
       }
     }
 #endif
-    // Used by fetchBCRecDummyArray for slab interpolation in interior-only
-    // contexts where domain BCs must not be applied
-    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-      m_bcrec_dummy.setLo(idim, amrex::BCType::int_dir);
-      m_bcrec_dummy.setHi(idim, amrex::BCType::int_dir);
-    }
+  }
+
+  // Used by fetchBCRecDummyArray for slab interpolation in interior-only
+  // contexts where domain BCs must not be applied (also for incompressible
+  // runs, which can use recycling)
+  for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+    m_bcrec_dummy.setLo(idim, amrex::BCType::int_dir);
+    m_bcrec_dummy.setHi(idim, amrex::BCType::int_dir);
   }
 }
 
@@ -1343,11 +1345,21 @@ PeleLM::fillTurbInflow(
       amrex::FArrayBox& data = a_vel[mfi];
 
       for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+        // A turbulent inflow face has every velocity component ext_dir. On
+        // a slip wall only the normal one is, and zeroing there wipes the
+        // tangential ghost cells, which setInflowBoundaryVel never refills.
+        bool lo_inflow = true;
+        bool hi_inflow = true;
+        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+          lo_inflow =
+            lo_inflow && velBCRec[n].lo(dir) == amrex::BCType::ext_dir;
+          hi_inflow =
+            hi_inflow && velBCRec[n].hi(dir) == amrex::BCType::ext_dir;
+        }
 
         auto bndryBoxLO =
           amrex::Box(amrex::adjCellLo(geom[lev].Domain(), dir, 4) & bx);
-        if (
-          velBCRec[0].lo()[dir] == amrex::BCType::ext_dir && bndryBoxLO.ok()) {
+        if (lo_inflow && bndryBoxLO.ok()) {
           // Create box with ghost cells and set them to zero
           amrex::IntVect growVect(amrex::IntVect::TheUnitVector());
           constexpr int Grow = 4; // Being conservative
@@ -1368,8 +1380,7 @@ PeleLM::fillTurbInflow(
 
         auto bndryBoxHI =
           amrex::Box(amrex::adjCellHi(geom[lev].Domain(), dir, 4) & bx);
-        if (
-          velBCRec[0].hi()[dir] == amrex::BCType::ext_dir && bndryBoxHI.ok()) {
+        if (hi_inflow && bndryBoxHI.ok()) {
           // Create box with ghost cells and set them to zero
           amrex::IntVect growVect(amrex::IntVect::TheUnitVector());
           constexpr int Grow = 4;
@@ -1416,7 +1427,8 @@ PeleLM::computeRecyclingSrcIndex(int lev) const
   return srcIndex;
 }
 
-static amrex::DistributionMapping
+namespace {
+amrex::DistributionMapping
 extendDM(
   const amrex::DistributionMapping& olddm,    // length N
   const amrex::Vector<amrex::Long>& new_wgts, // length M (use 1s if unweighted)
@@ -1460,6 +1472,7 @@ extendDM(
   // 4) wrap into a DistributionMapping
   return amrex::DistributionMapping(std::move(new_pmap));
 }
+} // namespace
 
 void
 PeleLM::interpRecyclingSlabFromCoarse(
@@ -1806,7 +1819,9 @@ PeleLM::updateRecyclingPlaneSnapshot()
   amrex::Real alpha;
   if (m_inlet_plane_avg_window > 0.0) {
     alpha = amrex::min<amrex::Real>(1.0, m_dt / m_inlet_plane_avg_window);
-    if (alpha == 1.0_rt && !m_warned_clipped_recycle_avg_window_this_step) {
+    if (
+      alpha == amrex::Real(1.0) &&
+      !m_warned_clipped_recycle_avg_window_this_step) {
       m_warned_clipped_recycle_avg_window_this_step = true;
       amrex::Print()
         << "WARNING: inlet_plane_avg_window <= dt, so recycle averaging "
@@ -2141,7 +2156,10 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
   // NOTE: Fluctuation data injected is refreshed only once per time step
   // (rather than per SDC iteration)
 
-  if (m_use_inlet_from_plane == 0) {
+  // Recycling fills only ghost cells outside the domain: with none (e.g. a
+  // valid-cells-only fill of the half-time state) there is nothing to do.
+  // nGrow is the same on every rank, so the early return stays collective.
+  if (m_use_inlet_from_plane == 0 || a_vel.nGrow() == 0) {
     return;
   }
 
@@ -2226,12 +2244,12 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
     if (need_lo) {
       auto bndryBox = amrex::Box(domain).grow(planeDir, nGrowDest);
       bndryBox.setBig(planeDir, domain.smallEnd(planeDir) - 1);
-      a_vel.setVal(0.0, bndryBox, 0, AMREX_SPACEDIM, nGrowDest);
+      a_vel.setVal(0.0, bndryBox, vel_comp, AMREX_SPACEDIM, nGrowDest);
     }
     if (need_hi) {
       auto bndryBox = amrex::Box(domain).grow(planeDir, nGrowDest);
       bndryBox.setSmall(planeDir, domain.bigEnd(planeDir) + 1);
-      a_vel.setVal(0.0, bndryBox, 0, AMREX_SPACEDIM, nGrowDest);
+      a_vel.setVal(0.0, bndryBox, vel_comp, AMREX_SPACEDIM, nGrowDest);
     }
 
   } else {

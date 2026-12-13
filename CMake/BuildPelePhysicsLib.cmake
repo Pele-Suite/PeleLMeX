@@ -50,6 +50,8 @@ function(build_pele_physics_lib pele_physics_lib_name)
         ${PELE_PHYSICS_UTILITY_DIR}/Diagnostics/DiagFramePlane.cpp
         ${PELE_PHYSICS_UTILITY_DIR}/Diagnostics/DiagPDF.H
         ${PELE_PHYSICS_UTILITY_DIR}/Diagnostics/DiagPDF.cpp
+        ${PELE_PHYSICS_UTILITY_DIR}/Diagnostics/DiagSummary.H
+        ${PELE_PHYSICS_UTILITY_DIR}/Diagnostics/DiagSummary.cpp
     )
     target_include_directories(${pele_physics_lib_name} PUBLIC ${PELE_PHYSICS_UTILITY_DIR}/Diagnostics)
 
@@ -179,7 +181,9 @@ function(build_pele_physics_lib pele_physics_lib_name)
        endif()
        target_compile_definitions(${pele_physics_lib_name} PUBLIC PELE_USE_SPRAY PELELM_USE_SPRAY)
        target_compile_definitions(${pele_physics_lib_name} PUBLIC SPRAY_FUEL_NUM=${PELE_PHYSICS_SPRAY_FUEL_NUM})
-       target_compile_definitions(${pele_physics_lib_name} PUBLIC PELE_SPRAY_GCM PELE_PHYSICS_SPRAY_GCM)
+       if(PELE_PHYSICS_SPRAY_GCM)
+         target_compile_definitions(${pele_physics_lib_name} PUBLIC PELE_SPRAY_GCM PELE_PHYSICS_SPRAY_GCM)
+       endif()
        target_sources(${pele_physics_lib_name} PRIVATE
                       ${PELE_PHYSICS_SPRAY_DIR}/Drag.H
                       ${PELE_PHYSICS_SPRAY_DIR}/SprayDerive.cpp
@@ -237,7 +241,6 @@ function(build_pele_physics_lib pele_physics_lib_name)
                      ${PELE_PHYSICS_RADIATION_DIR}/POneMultiLevbyLev.H
                      ${PELE_PHYSICS_RADIATION_DIR}/POneSingle.H
                      ${PELE_PHYSICS_RADIATION_DIR}/POneSingleEB.H
-                     ${PELE_PHYSICS_RADIATION_DIR}/PeleCRad.H
                      ${PELE_PHYSICS_RADIATION_DIR}/PeleLMRad.H
                      ${PELE_PHYSICS_RADIATION_DIR}/PlanckMean.H
                      ${PELE_PHYSICS_RADIATION_DIR}/SpectralModels.H)

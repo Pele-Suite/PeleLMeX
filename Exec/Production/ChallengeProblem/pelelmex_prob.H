@@ -334,8 +334,8 @@ struct MyProblemSpecificFunctions : public DefaultProblemSpecificFunctions
     for (int nh = 1; nh <= prob_parm.nholes; nh++) {
       // Current hole center
       amrex::Real phi_angle = nh * dphi_angle;
-      if (prob_parm
-            .doQuarterDomain) { // Add pi/4 to not have the jet on the symmetry
+      // Add pi/4 to not have the jet on the symmetry
+      if (prob_parm.doQuarterDomain) {
         phi_angle += 0.25 * Pi;
       }
       const amrex::Real cx =

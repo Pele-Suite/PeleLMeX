@@ -249,17 +249,20 @@ PeleLM::updateVelocity(const std::unique_ptr<AdvanceAdvData>& advData)
     AmrOldTime, GetVecOfPtrs(divtau), use_density, CrankNicholsonFactor);
 
   //----------------------------------------------------------------
-  // Get velocity forcing at half time including lagged grad P term
-  constexpr int nGrow_force = 1;
+  // Get velocity forcing at half time including lagged grad P term. No
+  // ghost cells: the update below reads valid cells only
+  constexpr int nGrow_force = 0;
   amrex::Vector<amrex::MultiFab> velForces;
   velForces.reserve(finest_level + 1);
   for (int lev = 0; lev <= finest_level; ++lev) {
-    velForces.emplace_back(grids[lev], dmap[lev], AMREX_SPACEDIM, nGrow_force);
+    velForces.emplace_back(
+      grids[lev], dmap[lev], AMREX_SPACEDIM, nGrow_force, amrex::MFInfo(),
+      Factory(lev));
   }
   constexpr int add_gradP = 1;
-  // With mass sources the -u extrho term is Crank-Nicolson, half explicit
-  // here with u^n and half implicit in diffuseVelocity
-  const amrex::Real extRhoExplicit = useImplicitExtRho() ? 0.5 : 1.0;
+  // ext_rho_implicit: the -u extrho term is Crank-Nicolson, half explicit
+  // here with u^n and half implicit in diffuseVelocity; otherwise explicit
+  const amrex::Real extRhoExplicit = m_ext_rho_implicit ? 0.5 : 1.0;
   getVelForces(
     AmrHalfTime, GetVecOfPtrs(divtau), GetVecOfPtrs(velForces), nGrow_force,
     add_gradP, extRhoExplicit);
@@ -392,6 +395,9 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
     finest_level + 1);
   amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> fluxes_aux(
     finest_level + 1);
+  // Auxiliary face states, for the convective form of non-conservative ones
+  amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> edgeState_aux(
+    finest_level + 1);
   for (int lev = 0; lev <= finest_level; ++lev) {
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       fluxes[lev][idim].define(
@@ -403,6 +409,9 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
           amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
           dmap[lev], m_nAux, 0, amrex::MFInfo(),
           Factory(lev)); // auxiliary fields
+        edgeState_aux[lev][idim].define(
+          amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
+          dmap[lev], m_nAux, 0, amrex::MFInfo(), Factory(lev));
       }
     }
   }
@@ -417,16 +426,10 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
     // Define edge state: Density + Species + RhoH + Temp
     constexpr int nGrow = 0;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> edgeState;
-    amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> edgeState_aux;
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
       edgeState[idim].define(
         amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
         dmap[lev], NUM_SPECIES + 3, nGrow, amrex::MFInfo(), Factory(lev));
-      if (m_nAux > 0) {
-        edgeState_aux[idim].define(
-          amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
-          dmap[lev], m_nAux, nGrow, amrex::MFInfo(), Factory(lev));
-      }
     }
 
 #ifdef PELE_USE_PLASMA
@@ -579,9 +582,9 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
           , auto const& fy = fluxes_aux[lev][1].array(mfi, 0);
           , auto const& fz = fluxes_aux[lev][2].array(mfi, 0);)
         AMREX_D_TERM(
-          auto const& edgex = edgeState_aux[0].array(mfi, 0);
-          , auto const& edgey = edgeState_aux[1].array(mfi, 0);
-          , auto const& edgez = edgeState_aux[2].array(mfi, 0);)
+          auto const& edgex = edgeState_aux[lev][0].array(mfi, 0);
+          , auto const& edgey = edgeState_aux[lev][1].array(mfi, 0);
+          , auto const& edgez = edgeState_aux[lev][2].array(mfi, 0);)
         auto const& divu_arr = divu.const_array(mfi);
         auto const& aux_arr = ldata_p->auxiliaries.const_array(mfi, 0);
         auto const& force_arr = advData->Forcing_aux[lev].const_array(mfi, 0);
@@ -601,11 +604,13 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
           m_Godunov_ppm != 0, m_Godunov_ForceInTrans != 0, is_velocity,
           fluxes_are_area_weighted, m_advection_type, m_Godunov_ppm_limiter);
       }
-      // Zero out fluxes for non-advected auxiliaries
+      // Zero out fluxes, and the face states of the convective correction,
+      // for non-advected auxiliaries
       for (int n = 0; n < m_nAux; ++n) {
         if (m_aux_advect[n] == 0) {
           for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
             fluxes_aux[lev][idim].setVal(0.0, n, 1);
+            edgeState_aux[lev][idim].setVal(0.0, n, 1);
           }
         }
       }
@@ -815,6 +820,9 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       EB_average_down_faces(
         GetArrOfConstPtrs(fluxes_aux[lev]), GetArrOfPtrs(fluxes_aux[lev - 1]),
         refRatio(lev - 1), geom[lev - 1]);
+      EB_average_down_faces(
+        GetArrOfConstPtrs(edgeState_aux[lev]),
+        GetArrOfPtrs(edgeState_aux[lev - 1]), refRatio(lev - 1), geom[lev - 1]);
     }
 #else
     average_down_faces(
@@ -824,6 +832,9 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       average_down_faces(
         GetArrOfConstPtrs(fluxes_aux[lev]), GetArrOfPtrs(fluxes_aux[lev - 1]),
         refRatio(lev - 1), geom[lev - 1]);
+      average_down_faces(
+        GetArrOfConstPtrs(edgeState_aux[lev]),
+        GetArrOfPtrs(edgeState_aux[lev - 1]), refRatio(lev - 1), geom[lev - 1]);
     }
 #endif
   }
@@ -846,8 +857,6 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       addRhoYFluxesPatch(GetArrOfConstPtrs(fluxes[0]), geom[0]);
     }
   }
-  // Compute face domain integral for U at every SDC iteration
-  addUmacFluxes(advData, geom[0]);
 
 #ifdef PELE_USE_PLASMA
   if (m_do_extraEFdiags) {
@@ -877,8 +886,8 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
     if (m_incompressible != 0) {
       divu.setVal(0.0);
     } else {
-      const amrex::Real time = getTime(lev, AmrOldTime);
-      fillpatch_divu(lev, time, divu, m_nGrowdivu);
+      // The convective form needs the divergence umac satisfies: mac_divu
+      amrex::MultiFab::Copy(divu, advData->mac_divu[lev], 0, 0, 1, m_nGrowdivu);
     }
     if (m_mesh_mapping) {
       amrex::MultiFab::Multiply(
@@ -934,8 +943,8 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       divTmp_aux.setVal(0.0);
       advFluxDivergence(
         lev, divTmp_aux, 0, divu, GetArrOfConstPtrs(fluxes_aux[lev]), 0,
-        GetArrOfConstPtrs(fluxes_aux[lev]), 0, m_nAux, AdvTypeAux_d.dataPtr(),
-        geom[lev], -1.0, fluxes_are_area_weighted);
+        GetArrOfConstPtrs(edgeState_aux[lev]), 0, m_nAux,
+        AdvTypeAux_d.dataPtr(), geom[lev], -1.0, fluxes_are_area_weighted);
 
       divTmp_aux.FillBoundary(geom[lev].periodicity());
 
@@ -959,8 +968,8 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
       advFluxDivergence(
         lev, advData->AofS_aux[lev], 0, divu,
         GetArrOfConstPtrs(fluxes_aux[lev]), 0,
-        GetArrOfConstPtrs(fluxes_aux[lev]), 0, m_nAux, AdvTypeAux_d.dataPtr(),
-        geom[lev], -1.0, fluxes_are_area_weighted);
+        GetArrOfConstPtrs(edgeState_aux[lev]), 0, m_nAux,
+        AdvTypeAux_d.dataPtr(), geom[lev], -1.0, fluxes_are_area_weighted);
     }
 #endif
 
@@ -1155,8 +1164,8 @@ PeleLM::computePassiveAdvTerms(
     if (m_incompressible != 0) {
       divu.setVal(0.0);
     } else {
-      const amrex::Real time = getTime(lev, AmrOldTime);
-      fillpatch_divu(lev, time, divu, m_nGrowdivu);
+      // The convective form needs the divergence umac satisfies: mac_divu
+      amrex::MultiFab::Copy(divu, advData->mac_divu[lev], 0, 0, 1, m_nGrowdivu);
     }
     // Fluxes are J.u~.q: the non-conservative correction needs J.divU
     if (m_mesh_mapping) {

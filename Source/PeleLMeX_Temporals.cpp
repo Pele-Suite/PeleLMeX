@@ -1,8 +1,7 @@
 #include <PeleLMeX.H>
 #include <PeleLMeX_BPatch.H>
 #include <AMReX_REAL.H>
-
-using namespace amrex::literals;
+#include <limits>
 
 void
 PeleLM::initTemporals(const PeleLM::TimeStamp a_time)
@@ -222,101 +221,6 @@ PeleLM::addMassFluxes(
       {sumLo, sumHi}, amrex::ParallelContext::CommunicatorSub());
     m_domainMassFlux[2 * idim] += sumLo;
     m_domainMassFlux[2 * idim + 1] -= sumHi; // Outflow, negate flux
-  }
-}
-
-void
-PeleLM::addUmacFluxes(
-  const std::unique_ptr<AdvanceAdvData>& advData, const amrex::Geometry& a_geom)
-{
-  // Get the face areas
-  const amrex::Real* dx = a_geom.CellSize();
-  amrex::Array<amrex::Real, AMREX_SPACEDIM> area;
-#if (AMREX_SPACEDIM == 1)
-  area[0] = 1.0;
-#elif (AMREX_SPACEDIM == 2)
-  area[0] = dx[1];
-  area[1] = dx[0];
-#else
-  area[0] = dx[1] * dx[2];
-  area[1] = dx[0] * dx[2];
-  area[2] = dx[0] * dx[1];
-#endif
-
-  // Just use level 0 since we are calling after averaging down
-  constexpr int lev = 0;
-
-  for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-    auto faceDomain =
-      amrex::convert(a_geom.Domain(), amrex::IntVect::TheDimensionVector(idim));
-
-    auto const& fma = advData->umac[lev][idim].const_arrays();
-
-    amrex::Real sumLo = 0.0;
-    amrex::Real sumHi = 0.0;
-
-#if (AMREX_SPACEDIM == 2)
-    if (geom[0].IsRZ()) {
-      amrex::MultiFab mf_a;
-      geom[0].GetFaceArea(mf_a, grids[0], dmap[0], idim, 0);
-      auto const& ama = mf_a.const_arrays();
-      auto r = amrex::ParReduce(
-        amrex::TypeList<amrex::ReduceOpSum, amrex::ReduceOpSum>{},
-        amrex::TypeList<amrex::Real, amrex::Real>{}, advData->umac[lev][idim],
-        amrex::IntVect(0),
-        [fma, ama, idim, faceDomain] AMREX_GPU_DEVICE(
-          int box_no, int i, int j,
-          int k) noexcept -> amrex::GpuTuple<amrex::Real, amrex::Real> {
-          amrex::Array4<const amrex::Real> const& flux = fma[box_no];
-          amrex::Array4<const amrex::Real> const& area_ar = ama[box_no];
-
-          int idx = (idim == 0) ? i : ((idim == 1) ? j : k);
-          // low
-          amrex::Real low = 0.0;
-          if (idx == faceDomain.smallEnd(idim)) {
-            low += flux(i, j, k) * area_ar(i, j, k);
-          }
-          // high
-          amrex::Real high = 0.0;
-          if (idx == faceDomain.bigEnd(idim)) {
-            high += flux(i, j, k) * area_ar(i, j, k);
-          }
-          return {low, high};
-        });
-      sumLo = amrex::get<0>(r);
-      sumHi = amrex::get<1>(r);
-    } else
-#endif
-    {
-      auto r = amrex::ParReduce(
-        amrex::TypeList<amrex::ReduceOpSum, amrex::ReduceOpSum>{},
-        amrex::TypeList<amrex::Real, amrex::Real>{}, advData->umac[lev][idim],
-        amrex::IntVect(0),
-        [fma, idim, faceDomain, area] AMREX_GPU_DEVICE(
-          int box_no, int i, int j,
-          int k) noexcept -> amrex::GpuTuple<amrex::Real, amrex::Real> {
-          amrex::Array4<const amrex::Real> const& flux = fma[box_no];
-
-          int idx = (idim == 0) ? i : ((idim == 1) ? j : k);
-          // low
-          amrex::Real low = 0.0;
-          if (idx == faceDomain.smallEnd(idim)) {
-            low += flux(i, j, k) * area[idim];
-          }
-          // high
-          amrex::Real high = 0.0;
-          if (idx == faceDomain.bigEnd(idim)) {
-            high += flux(i, j, k) * area[idim];
-          }
-          return {low, high};
-        });
-      sumLo = amrex::get<0>(r);
-      sumHi = amrex::get<1>(r);
-    }
-    amrex::ParallelAllReduce::Sum<amrex::Real>(
-      {sumLo, sumHi}, amrex::ParallelContext::CommunicatorSub());
-    m_domainUmacFlux[2 * idim] += sumLo;
-    m_domainUmacFlux[2 * idim + 1] -= sumHi; // Outflow, negate flux
   }
 }
 
@@ -741,7 +645,7 @@ void
 PeleLM::writeTemporals()
 {
   if (m_verbose > 1) {
-    amrex::Print() << " Writing temporals." << std::endl;
+    amrex::Print() << " Writing temporals.\n";
   }
 
   //----------------------------------------------------------------
@@ -853,12 +757,15 @@ PeleLM::openTempFile()
     tmpStateFile.precision(12);
     tmpStateFile << "iter,time,dt,kinEnergy,enstrophy,pressure,fuelConsumption,"
                     "heatRelease\n";
+    // Full precision for the balances: they are differences of large sums
+    constexpr int balance_precision =
+      std::numeric_limits<amrex::Real>::max_digits10;
     if (m_do_massBalance != 0) {
       tempFileName = m_temporal_dir + "/tempMass";
       tmpMassFile.open(
         tempFileName.c_str(),
         std::ios::out | std::ios::app | std::ios_base::binary);
-      tmpMassFile.precision(12);
+      tmpMassFile.precision(balance_precision);
       tmpMassFile << "iter,time,massNew,dmdt,netMassFlux,balance\n";
     }
     if (m_do_energyBalance != 0) {
@@ -866,7 +773,7 @@ PeleLM::openTempFile()
       tmpEnergyFile.open(
         tempFileName.c_str(),
         std::ios::out | std::ios::app | std::ios_base::binary);
-      tmpEnergyFile.precision(12);
+      tmpEnergyFile.precision(balance_precision);
       tmpEnergyFile << "iter,time,rhoHNew,drhoHdt,netRhoHFlux,balance\n";
     }
     if (m_do_speciesBalance != 0) {
@@ -874,7 +781,7 @@ PeleLM::openTempFile()
       tmpSpecFile.open(
         tempFileName.c_str(),
         std::ios::out | std::ios::app | std::ios_base::binary);
-      tmpSpecFile.precision(12);
+      tmpSpecFile.precision(balance_precision);
       tmpSpecFile << "iter,time";
       for (int n = 0; n < NUM_SPECIES; ++n) {
         tmpSpecFile << ",rhoYnew_" << PeleLM::stateVariableName(FIRSTSPEC + n);

@@ -132,7 +132,7 @@ Looking closely at the ``MyProbParm`` struct, we can see that an object specific
 
     struct MyProbParm::ProbParmDefault
     {
-        amrex::Real P_mean = 101325.0_rt;
+        amrex::Real P_mean = 101325.0;
         amrex::Real splitx = 0.0;
         amrex::Real midtanh = 0.001;
         amrex::Real widthtanh = 0.001;

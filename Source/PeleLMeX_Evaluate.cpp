@@ -113,11 +113,11 @@ PeleLM::MLevaluate(
     // Light version of the diffusion data container
     std::unique_ptr<AdvanceDiffData> diffData;
     diffData = std::make_unique<AdvanceDiffData>(
-      finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar, m_use_soret,
-      m_nAux, is_initialization);
+      finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux,
+      is_initialization);
     calcDivU(
-      is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime,
-      diffData);
+      is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime, diffData,
+      GetVecOfConstPtrs(m_extSource));
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
       amrex::MultiFab::Copy(*a_MFVec[lev], ldata_p->divu, 0, a_comp, 1, 0);
@@ -132,11 +132,11 @@ PeleLM::MLevaluate(
     // Light version of the diffusion data container
     std::unique_ptr<AdvanceDiffData> diffData;
     diffData = std::make_unique<AdvanceDiffData>(
-      finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar, m_use_soret,
-      m_nAux, is_initialization);
+      finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux,
+      is_initialization);
     calcDivU(
-      is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime,
-      diffData);
+      is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime, diffData,
+      GetVecOfConstPtrs(m_extSource));
 
     // Do initProj
     initialProjection();
@@ -169,8 +169,7 @@ PeleLM::MLevaluate(
     // Finally, copy into a_MFVec
     std::unique_ptr<AdvanceDiffData> diffData;
     diffData = std::make_unique<AdvanceDiffData>(
-      finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar, m_use_soret,
-      m_nAux);
+      finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux);
     calcDiffusivity(AmrNewTime);
     // If doing LES, need to be able to add in turbulent component
     if (m_do_les) {
@@ -186,10 +185,10 @@ PeleLM::MLevaluate(
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> aliasMF(finest_level + 1);
     for (int lev = 0; lev <= finest_level; ++lev) {
       aliasMF[lev] = std::make_unique<amrex::MultiFab>(
-        *a_MFVec[lev], amrex::make_alias, a_comp, NVAR - 2);
+        *a_MFVec[lev], amrex::make_alias, a_comp, TEMP);
     }
     evaluateAdvectionTerms(GetVecOfPtrs(aliasMF));
-    nComp = NVAR - 2;
+    nComp = TEMP;
   } else if (a_var == "chemTest") {
     // 'Old' chemical state (rhoYs + rhoH + T) and adv/diff forcing for chem.
     // integration Replicate most of the advance function Copy the state
@@ -284,8 +283,7 @@ PeleLM::evaluateChemExtForces(
   // Data for the advance, only live for the duration of the advance
   std::unique_ptr<AdvanceDiffData> diffData;
   diffData = std::make_unique<AdvanceDiffData>(
-    finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar, m_use_soret,
-    m_nAux);
+    finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux);
   std::unique_ptr<AdvanceAdvData> advData;
   advData = std::make_unique<AdvanceAdvData>(
     finest_level, grids, dmap, m_factory, m_incompressible, m_nAux, m_nGrowAdv,
@@ -395,8 +393,7 @@ PeleLM::evaluateAdvectionTerms(
   // Data for the advance, only live for the duration of the advance
   std::unique_ptr<AdvanceDiffData> diffData;
   diffData = std::make_unique<AdvanceDiffData>(
-    finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar, m_use_soret,
-    m_nAux);
+    finest_level, grids, dmap, m_factory, m_use_wbar, m_use_soret, m_nAux);
   std::unique_ptr<AdvanceAdvData> advData;
   advData = std::make_unique<AdvanceAdvData>(
     finest_level, grids, dmap, m_factory, m_incompressible, m_nAux, m_nGrowAdv,
@@ -425,6 +422,10 @@ PeleLM::evaluateAdvectionTerms(
   // Init SDC iteration
   copyTransportOldToNew();
   copyDiffusionOldToNew(diffData);
+#ifdef PELE_USE_PLASMA
+  // The charged species are advected with umac plus their drift velocity
+  ionDriftVelocity(advData);
+#endif
 
   // Compute the instantaneous reaction rate
   // on Old state
@@ -459,10 +460,11 @@ PeleLM::evaluateAdvectionTerms(
   // Compute t^{n+1/2} velocity advection term
   computeVelocityAdvTerm(advData);
 
-  // Copy AofS into outgoing container, skip Temperature and RhoRT
+  // Copy AofS into outgoing container: velocity, density, species and RhoH,
+  // the components computed above. The components after RhoRT (nE and PhiV,
+  // soot moments, ODE quantities) are not computed here.
   for (int lev = 0; lev <= finest_level; ++lev) {
-    amrex::MultiFab::Copy(
-      *a_advTerms[lev], advData->AofS[lev], 0, 0, NVAR - 2, 0);
+    amrex::MultiFab::Copy(*a_advTerms[lev], advData->AofS[lev], 0, 0, TEMP, 0);
   }
 
   // Reset state
