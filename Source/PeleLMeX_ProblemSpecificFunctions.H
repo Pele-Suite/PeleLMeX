@@ -296,6 +296,16 @@ struct DefaultProblemSpecificFunctions
      */
   }
 
+  /**
+   * \brief Patch the flow variables after initialising from a plot file
+   * (peleLM.initDataPlt_patch_flow_variables = true)
+   *
+   * \param geom      geometry of the level being initialised.
+   * \param prob_parm host copy of problem specific parameters: to use it in
+   *                  a kernel, capture it by value (as [=] does), never
+   *                  through a pointer or reference.
+   * \param a_mf      state of the level, to be patched.
+   */
   static void patchFlowVariables(
     const amrex::Geometry& /*geom*/,
     ProbParmDefault const& /*prob_parm*/,

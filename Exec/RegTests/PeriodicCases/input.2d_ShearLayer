@@ -92,12 +92,6 @@ prob.shear_Uc    = 0.0        # mean velocity: 0 keeps the layer stationary
 prob.shear_pert  = 0.02       # max|v'| / dU
 prob.shear_nwave = 2          # KH wavelengths across Lx
 
-#------------  INPUTS TO CONSTANT TRANSPORT -----------------
-transport.const_viscosity        = 0.0
-transport.const_bulk_viscosity   = 0.0
-transport.const_conductivity     = 0.0
-transport.const_diffusivity      = 0.0
-
 #-------------------------PeleLM CONTROL----------------------------
 peleLM.v              = 1
 peleLM.incompressible = 1
