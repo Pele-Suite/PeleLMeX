@@ -394,6 +394,19 @@ else()
     # External sources against their analytic solution
     pele_add_case(NAME composition-test-${PELE_DIM}d EXE_DIR EB_ODEQty
                   CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
+    # Its time order: the same case at dt/2 and dt/4 (composition-test-2d is
+    # dt), order.py checks the error at t = 0.01 falls as dt^2
+    pele_add_case(NAME composition-order-${PELE_DIM}d-dt2 EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp
+                  OPTIONS ${TEMPORALS} amr.fixed_dt=5.0e-4 amr.max_step=20)
+    pele_add_case(NAME composition-order-${PELE_DIM}d-dt4 EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp
+                  CHECKS script CHECK_SCRIPT order.py
+                  OPTIONS ${TEMPORALS} amr.fixed_dt=2.5e-4 amr.max_step=40)
+    set_tests_properties(composition-test-${PELE_DIM}d composition-order-${PELE_DIM}d-dt2
+                         PROPERTIES FIXTURES_SETUP composition-order)
+    set_tests_properties(composition-order-${PELE_DIM}d-dt4
+                         PROPERTIES FIXTURES_REQUIRED composition-order)
     # An injection at the mean temperature holds T at T_mean (test.py)
     pele_add_case(NAME isothermal-injection-${PELE_DIM}d EXE_DIR EB_ODEQty
                   CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
