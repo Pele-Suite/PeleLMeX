@@ -19,12 +19,24 @@ if(PELE_DIM EQUAL 3)
   list(APPEND RANKS_IGNORE gradpz)
 endif()
 
+# The 3D checked build (sanitizers, bound checks: Support/testing/checked.cmake)
+# runs 2 steps after one initial iteration, not 10 after the input's: those
+# checks report in the first step, and 10 steps took over an hour on CI's
+# 4 cores. No 3D case has the restart or ranks check, which need step 5.
+set(_checked_steps "")
+set(_checked_options "")
+if(PELE_SANITIZERS AND PELE_DIM EQUAL 3)
+  set(_checked_steps STEPS 2)
+  set(_checked_options peleLM.num_init_iter=1)
+endif()
+
 pele_testing_setup(
   MAX_STEP_KEY amr.max_step
+  ${_checked_steps}
   DIAG_PREFIX peleLM
   RUNTIME_OPTIONS amrex.abort_on_unused_inputs=1 amrex.the_arena_is_managed=0
                   amrex.the_arena_init_size=0 amr.plot_per=-1 amr.check_per=-1
-                  amr.plot_int=-1 amr.check_int=-1
+                  amr.plot_int=-1 amr.check_int=-1 ${_checked_options}
   CONSERVED density
   BOUNDS_FIELDS density temp "Y(*)"  # quoted: CMake splits it at the parentheses
   OPEN_BUDGET_OPTIONS peleLM.do_temporals=1 peleLM.temporal_int=1 peleLM.do_mass_balance=1
@@ -62,7 +74,9 @@ set(DERIVE_ALL "amr.derive_plot_vars=${_derive_lowmach}")
 set(DERIVE_ALL_INCOMP "amr.derive_plot_vars=turbforces ${_derive_incomp}")
 
 # Label long: the tests of a few minutes, which CI's sanitizer legs skip
-# (they reach no code the shorter ones do not).
+# (they reach no code the shorter ones do not, or the sanitizers add little
+# there). COST: the tests that take longest in the checked builds, so that
+# ctest starts them first (CI has no timings from earlier runs).
 
 # Run-time options for the tests registered here that drive their own runs:
 # PELE_TESTING_RUNTIME_OPTIONS (plot and checkpoint files off, which a run
@@ -331,20 +345,23 @@ if(NOT PELE_ENABLE_EB)
     # conservation in 3D (enclosedflame). The other cases reached at most 5
     # lines in 3D that no other case did.
     pele_add_case(NAME flamesheet-drm19-${PELE_DIM}d EXE_DIR FlameSheet
-                  CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species)
+                  CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species
+                  COST 600)
     # Conservation only: with floor_species = 0, Y(CH4) reaches -4e-7 in
     # 10 steps, outside the bounds check's [-1e-8, 1 + 1e-8]; flooring
     # would add mass and spoil the conservation check
     pele_add_case(NAME enclosedflame-${PELE_DIM}d EXE_DIR EnclosedFlame
-                  CHECKS conservation)
+                  CHECKS conservation COST 400)
     pele_add_case(NAME hit-decay-les-${PELE_DIM}d EXE_DIR HIT CHECKS bounds conservation)
     # Smoke only: incompressible, so no species or temperature (the bounds
     # fields) and a constant density
     pele_add_case(NAME hit-forced-${PELE_DIM}d EXE_DIR HIT OPTIONS ${DERIVE_ALL_INCOMP})
     # The dodecane_lu mechanism's terms in evaluate mode, the one large
-    # mechanism here (not built for GPUs)
+    # mechanism here (not built for GPUs). Long: 15 minutes in the checked
+    # build, in the generated mechanism code, which PelePhysics tests
     if(TARGET ${PROJECT_NAME}-DodecaneLu)
       lmex_add_evaluate(dodecane-evaluate-${PELE_DIM}d UnitTests DodecaneLu inputs.3d)
+      set_property(TEST dodecane-evaluate-${PELE_DIM}d APPEND PROPERTY LABELS long)
     endif()
     if(TARGET PeleTurb)
       # Turbulent inflow from a HIT file (PelePhysics' generator), one and two
@@ -355,6 +372,7 @@ if(NOT PELE_ENABLE_EB)
       lmex_add_turbinflow_case(turbinflow-twoinjs-${PELE_DIM}d input.3d_twoInjs "amr.n_cell=32 32 32")
       lmex_add_turbinflow_case(turbinflow-posx-${PELE_DIM}d input.3d_posX "amr.n_cell=32 32 32")
       lmex_add_turbinflow_case(turbinflow-boxloz-${PELE_DIM}d input.3d_BoxLoZ "amr.n_cell=32 32 32")
+      set_tests_properties(turbinflow-boxloz-${PELE_DIM}d PROPERTIES COST 400)
       lmex_add_turbinflow_case(turbinflow-tanh-${PELE_DIM}d input.3d_TanhStretch)
       # x periodic: the clustering straddles the periodic seam and meets the
       # inflow face (metric ghost cells at the inflow-layer corners)
@@ -363,7 +381,10 @@ if(NOT PELE_ENABLE_EB)
         "peleLM.hi_bc=Interior Interior Outflow")
       lmex_add_turbinflow_test(turbinflow-overlap-${PELE_DIM}d overlap)
       lmex_add_turbinflow_test(turbinflow-constantmap-${PELE_DIM}d constantmap)
+      # Long: four runs at the inputs' own steps (20 minutes in the checked
+      # build); turbinflow-tanh(-periodic) run the stretched-mesh inflow
       lmex_add_turbinflow_test(turbinflow-roundtrip-${PELE_DIM}d roundtrip)
+      set_property(TEST turbinflow-roundtrip-${PELE_DIM}d APPEND PROPERTY LABELS long)
       lmex_add_turbinflow_test(turbinflow-covo-${PELE_DIM}d covo)
       set_property(TEST turbinflow-covo-${PELE_DIM}d APPEND PROPERTY LABELS long)
     endif()
