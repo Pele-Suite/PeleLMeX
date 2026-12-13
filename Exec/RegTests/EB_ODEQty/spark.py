@@ -20,14 +20,29 @@ import pandas as pd
 ENERGY = 1.0  # peleLM.s1.energy of the energy tests [J/m]
 VOLUME = 0.01 * 0.01  # the cell (composition-test-2d.inp), inside the spark
 RTOL = 1e-8  # the temporals carry 12 significant digits
-TESTS = {"spark-energy-2d": "energy", "spark-energy-nosdc-2d": "energy", "spark-temp-2d": "temp"}
+TESTS = {
+    "spark-energy-2d": "energy",
+    "spark-energy-nosdc-2d": "energy",
+    "spark-energy-t0-2d": "energy",
+    "spark-temp-2d": "temp",
+    "spark-temp-sharp-2d": "temp",
+}
 SPARK_TEMP = 1000.0  # peleLM.s1.temp of spark-temp-2d [K]
 ESTIMATE_RTOL = 0.2  # the compression heating estimate against the overshoot
 
 
 def extremas():
-    """The run's temporals/tempExtremas, checked uniform (one cell)"""
-    d = pd.read_csv(os.path.join("temporals", "tempExtremas"))
+    """The first run's temporals/tempExtremas (a restart appends its own
+    block after a repeated header), checked uniform (one cell)"""
+    path = os.path.join("temporals", "tempExtremas")
+    with open(path) as f:
+        header = f.readline()
+        rows = 0
+        for line in f:
+            if line == header:
+                break
+            rows += 1
+    d = pd.read_csv(path, nrows=rows)
     d.columns = [c.strip() for c in d.columns]
     for f in ("rhoh", "RhoRT", "temp"):
         assert (d["min_" + f] == d["max_" + f]).all(), f"{f}: the cell is not uniform"

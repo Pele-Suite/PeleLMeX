@@ -425,9 +425,21 @@ else()
     pele_add_case(NAME spark-energy-nosdc-${PELE_DIM}d EXE_DIR EB_ODEQty
                   INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
                   OPTIONS ${SPARK_0D} ${SPARK_0D_ENERGY} peleLM.ext_sources_SDC=0)
+    # Restarted mid-spark: the checkpointed spark state gives the same run
     pele_add_case(NAME spark-temp-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp
+                  CHECKS script restart CHECK_SCRIPT spark.py RESTART_STEP 4
+                  OPTIONS ${SPARK_0D} peleLM.s1.temp=1000.0 peleLM.s1.time=0.002
+                          peleLM.s1.duration=0.004)
+    # A sharp switch-on on a step: its deposited energy starts a step early
+    pele_add_case(NAME spark-temp-sharp-${PELE_DIM}d EXE_DIR EB_ODEQty
                   INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
                   OPTIONS ${SPARK_0D} peleLM.s1.temp=1000.0 peleLM.s1.time=0.002
+                          peleLM.s1.duration=0.004 peleLM.s1.ramp_steps=0)
+    # A spark at t = 0: delayed so its switch-on ramp starts at t = 0
+    pele_add_case(NAME spark-energy-t0-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
+                  OPTIONS ${SPARK_0D} peleLM.s1.energy=1.0 peleLM.s1.time=0.0
                           peleLM.s1.duration=0.004)
     # An injection at the mean temperature holds T at T_mean (test.py)
     pele_add_case(NAME isothermal-injection-${PELE_DIM}d EXE_DIR EB_ODEQty

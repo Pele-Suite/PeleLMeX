@@ -2,7 +2,9 @@
 #include <PeleLMeX_K.H>
 #include <PelePhysics.H>
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <sstream>
 
@@ -331,20 +333,33 @@ PeleLM::sparkVolume(int n) const
 amrex::Real
 PeleLM::limitDtForSparks(amrex::Real a_dt)
 {
-  amrex::Real dt = a_dt;
+  // Land a step on each end of the linear ramps, where the power has a kink:
+  // the trapezoidal source is then exact. Nearest kink ahead over all sparks
+  // (they are not in time order when tau > duration / 2); one within a tenth
+  // of the step (another spark's, or after a step cut short by the stop or
+  // plot time) is stepped over, at a small trapezoidal error, rather than
+  // forcing a tiny step.
+  amrex::Real left = std::numeric_limits<amrex::Real>::max();
   for (int n = 0; n < m_n_sparks; ++n) {
-    const amrex::Real t0 = m_spark_time[n];
-    const amrex::Real t1 = t0 + m_spark_duration[n];
-    // Freeze a ramp given in steps from the step size once the ramp is
-    // within two steps, so it does not follow dt while it is sampled.
+    // Freeze the ramp half-width once the ramp is within two steps (one
+    // given in steps then no longer follows dt while it is sampled). A ramp
+    // that would start before now (time = 0, or a spark closer than a ramp
+    // half-width) delays the spark so it starts now, keeping its energy.
     if (m_spark_tau[n] < 0.0) {
-      const amrex::Real tau = m_spark_ramp_steps[n] * dt;
-      if (m_cur_time + 2.0 * dt >= t0 - tau) {
+      const amrex::Real tau = (m_spark_ramp_time[n] >= 0.0)
+                                ? m_spark_ramp_time[n]
+                                : m_spark_ramp_steps[n] * a_dt;
+      const amrex::Real t0 = m_spark_time[n] + m_spark_shift[n];
+      if (m_cur_time + 2.0 * a_dt >= t0 - tau) {
         m_spark_tau[n] = tau;
-        if (m_cur_time > t0 - tau) {
+        if (m_cur_time > t0) {
           amrex::Warning(
-            m_spark[n] + ": ramp frozen after it should have started; part "
-                         "of the switch-on is lost (start the spark later)");
+            m_spark[n] + ": the spark started before this run reached it "
+                         "(restart during the spark?); part of it is lost");
+        } else if (m_cur_time > t0 - tau) {
+          m_spark_shift[n] += m_cur_time - (t0 - tau);
+          amrex::Print() << m_spark[n] << " delayed by " << m_spark_shift[n]
+                         << " s so its switch-on ramp starts now\n";
         }
         if (m_spark_verbose > 0) {
           amrex::Print() << m_spark[n] << " ramp half-width frozen at " << tau
@@ -352,32 +367,23 @@ PeleLM::limitDtForSparks(amrex::Real a_dt)
         }
       }
     }
-    // Land a step on each end of the linear ramps, where the power has a
-    // kink: the trapezoidal source is then exact
     const amrex::Real tau = m_spark_tau[n];
     if (tau <= 0.0) {
       continue;
     }
-    // The kinks are not in time order when tau > duration / 2: take the
-    // nearest one ahead.  Within rounding of m_cur_time counts as landed.
-    const amrex::Real kinks[4] = {t0 - tau, t0 + tau, t1 - tau, t1 + tau};
-    amrex::Real left = std::numeric_limits<amrex::Real>::max();
-    for (const amrex::Real kink : kinks) {
-      const amrex::Real tol = amrex::max(
-        1.0e-10 * dt,
-        16.0 * std::numeric_limits<amrex::Real>::epsilon() * std::abs(kink));
-      if (kink - m_cur_time > tol) {
+    const amrex::Real t0 = m_spark_time[n] + m_spark_shift[n];
+    const amrex::Real t1 = t0 + m_spark_duration[n];
+    for (const amrex::Real kink : {t0 - tau, t0 + tau, t1 - tau, t1 + tau}) {
+      if (kink - m_cur_time > 0.1 * a_dt) {
         left = amrex::min(left, kink - m_cur_time);
       }
     }
-    // Ensure ~O(dt) steps by checking a little in advance
-    if (2.0 * dt > left && left > dt) {
-      dt = 0.5 * left;
-    } else {
-      dt = amrex::min(dt, left);
-    }
   }
-  return dt;
+  // Ensure ~O(dt) steps by checking a little in advance
+  if (2.0 * a_dt > left && left > a_dt) {
+    return 0.5 * left;
+  }
+  return amrex::min(a_dt, left);
 }
 
 void
@@ -394,11 +400,16 @@ PeleLM::writeSparkCheckpoint(const std::string& a_dir) const
   // One line per spark: name, enthalpy rise frozen at ignition (temperature
   // input) and ramp half-width frozen before the ramp (< 0: not yet), energy
   // deposited so far, and the power and time of the last step start, which
-  // the trapezoidal deposited energy of a temperature spark is built from
+  // the trapezoidal deposited energy of a temperature spark is built from,
+  // and the delay of a spark whose ramp could not start in time; then the
+  // inputs these were derived from
   for (int n = 0; n < m_n_sparks; ++n) {
     os << m_spark[n] << " " << m_spark_dh[n] << " " << m_spark_tau[n] << " "
        << m_spark_deposited[n] << " " << m_spark_last_power[n] << " "
-       << m_spark_last_time[n] << "\n";
+       << m_spark_last_time[n] << " " << m_spark_shift[n] << " "
+       << m_spark_time[n] << " " << m_spark_duration[n] << " "
+       << m_spark_temp[n] << " " << m_spark_energy[n] << " "
+       << m_spark_ramp_time[n] << " " << m_spark_ramp_steps[n] << "\n";
   }
 }
 
@@ -412,28 +423,47 @@ PeleLM::readSparkCheckpoint(const std::string& a_dir)
   amrex::Vector<char> buf;
   amrex::ParallelDescriptor::ReadAndBcastFile(file, buf);
   std::istringstream is(buf.dataPtr());
-  std::string name;
-  amrex::Real dh = 0.0;
-  amrex::Real tau = 0.0;
-  amrex::Real deposited = 0.0;
-  amrex::Real last_power = 0.0;
-  amrex::Real last_time = 0.0;
-  while (is >> name >> dh >> tau >> deposited >> last_power >> last_time) {
+  std::string line;
+  while (std::getline(is, line)) {
+    std::istringstream ls(line);
+    std::string name;
+    amrex::Real dh = 0.0, tau = 0.0, deposited = 0.0, last_power = 0.0;
+    amrex::Real last_time = 0.0, shift = 0.0;
+    // The inputs the state was derived from: time, duration, temp, energy,
+    // ramp_time, ramp_steps
+    amrex::Real in[6];
+    ls >> name >> dh >> tau >> deposited >> last_power >> last_time >> shift;
+    for (auto& x : in) {
+      ls >> x;
+    }
+    if (ls.fail()) {
+      continue;
+    }
     for (int n = 0; n < m_n_sparks; ++n) {
       if (m_spark[n] != name) {
         continue;
       }
-      // Only values derived during the run are state: a ramp time comes
-      // from the inputs, which may have changed on restart
+      // Changed inputs (e.g. a spark moved later or made hotter on
+      // restart) start the spark afresh
+      const amrex::Real now[6] = {m_spark_time[n],      m_spark_duration[n],
+                                  m_spark_temp[n],      m_spark_energy[n],
+                                  m_spark_ramp_time[n], m_spark_ramp_steps[n]};
+      if (!std::equal(std::begin(in), std::end(in), std::begin(now))) {
+        amrex::Print() << m_spark[n]
+                       << ": inputs changed since the checkpoint, "
+                          "starting it afresh\n";
+        continue;
+      }
       if (m_spark_temp[n] > 0.0 && dh >= 0.0) {
         m_spark_dh[n] = dh;
       }
-      if (m_spark_ramp_time[n] < 0.0 && tau >= 0.0) {
+      if (tau >= 0.0) {
         m_spark_tau[n] = tau;
       }
       m_spark_deposited[n] = deposited;
       m_spark_last_power[n] = last_power;
       m_spark_last_time[n] = last_time;
+      m_spark_shift[n] = shift;
     }
   }
 }
@@ -451,9 +481,10 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
     if (tau < 0.0) {
       // Not frozen yet (limitDtForSparks freezes it before the ramp): the
       // spark is still far off, so this only sizes the activity window
-      tau = m_spark_ramp_steps[n] * m_dt;
+      tau = (m_spark_ramp_time[n] >= 0.0) ? m_spark_ramp_time[n]
+                                          : m_spark_ramp_steps[n] * m_dt;
     }
-    const amrex::Real t0 = m_spark_time[n];
+    const amrex::Real t0 = m_spark_time[n] + m_spark_shift[n];
     const amrex::Real t1 = t0 + m_spark_duration[n];
     // Power shape at this time (a point value). Without ext_sources_SDC the
     // t^n source is held over the step: use the exact step average instead,
@@ -464,17 +495,21 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
                                spark_power_integral(time, t0, t1, tau)) /
                                 m_dt
                             : spark_power_shape(time, t0, t1, tau);
-    // A step starting here may still overlap the spark even if p(t^n) = 0:
-    // the energy must then be set (temperature input) and counted
+    // A step starting here may still overlap the spark even if p(t^n) = 0,
+    // or end where a sharp switch-on starts: the energy must then be set
+    // (temperature input) and counted
     const bool in_step =
-      step_start && time + m_dt > t0 - tau && time < t1 + tau;
+      step_start && time + m_dt >= t0 - tau && time < t1 + tau;
     const bool temp_input = m_spark_temp[n] > 0.0;
     // Deposited energy of a temperature spark with ext_sources_SDC:
     // trapezoidal in time over the powers at the step starts, closed here
     // one step late (its power depends on the density at each of them).
+    // The first close (last time < 0) only starts the integral.
     auto close_step = [&](amrex::Real power) {
-      m_spark_deposited[n] +=
-        0.5 * (m_spark_last_power[n] + power) * (time - m_spark_last_time[n]);
+      if (m_spark_last_time[n] >= 0.0) {
+        m_spark_deposited[n] +=
+          0.5 * (m_spark_last_power[n] + power) * (time - m_spark_last_time[n]);
+      }
       if (power <= 0.0 && m_spark_last_power[n] > 0.0 && m_spark_verbose > 0) {
         amrex::Print() << m_spark[n]
                        << " deposited energy: " << m_spark_deposited[n] << "\n";

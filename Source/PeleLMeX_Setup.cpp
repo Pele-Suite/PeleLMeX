@@ -560,10 +560,11 @@ PeleLM::readParameters()
     m_spark_ramp_time.resize(m_n_sparks);
     m_spark_ramp_steps.resize(m_n_sparks);
     m_spark_tau.resize(m_n_sparks, -1.0);
+    m_spark_shift.resize(m_n_sparks, 0.0);
     m_spark_deposited.resize(m_n_sparks, 0.0);
     m_spark_dh.resize(m_n_sparks, -1.0);
     m_spark_last_power.resize(m_n_sparks, 0.0);
-    m_spark_last_time.resize(m_n_sparks, 0.0);
+    m_spark_last_time.resize(m_n_sparks, -1.0);
     m_spark_edge_warned.resize(m_n_sparks, 0);
     if (m_n_sparks > 0) {
       m_spark_verbose = amrex::max<int>(m_verbose - 2, 0);
@@ -618,9 +619,7 @@ PeleLM::readParameters()
         m_spark_ramp_time[n] < 0.0) {
         amrex::Abort(m_spark[n] + ": ramp_time must be >= 0");
       }
-      if (m_spark_ramp_time[n] >= 0.0) {
-        m_spark_tau[n] = m_spark_ramp_time[n];
-      } else if (m_spark_ramp_steps[n] < 0.0) {
+      if (m_spark_ramp_time[n] < 0.0 && m_spark_ramp_steps[n] < 0.0) {
         amrex::Abort(m_spark[n] + ": ramp_steps must be >= 0");
       }
       if (m_spark_duration[n] <= 0.0) {

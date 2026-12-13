@@ -2433,8 +2433,10 @@ public:
   // Clipped sphere volume (lazily computed, < 0 until then)
   amrex::Vector<amrex::Real> m_spark_volume;
   // Ramp half-width tau of the power switch on and off: a fixed time
-  // ramp_time [s], or ramp_steps x the step size frozen before the ramp
-  // (m_spark_tau, < 0 until then)
+  // ramp_time [s], or ramp_steps x the step size, frozen before the ramp
+  // (m_spark_tau, < 0 until then); a spark whose ramp would start before
+  // then is delayed by m_spark_shift so it starts then
+  amrex::Vector<amrex::Real> m_spark_shift;
   amrex::Vector<amrex::Real> m_spark_ramp_time;
   amrex::Vector<amrex::Real> m_spark_ramp_steps;
   amrex::Vector<amrex::Real> m_spark_tau;
