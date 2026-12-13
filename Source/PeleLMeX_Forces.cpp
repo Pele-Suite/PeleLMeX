@@ -547,10 +547,12 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
     // reaches the spark temperature however much of it has expanded out (a
     // fixed power density would heat what is left exponentially).
     if (temp_input && m_spark_dh[n] < 0.0) {
-      // {sum_in rho dh dV, sum_in rho dV, sum w rho dh dV, sum w rho dV};
-      // the kernel-weighted pair is the fallback when no cell centre lies
-      // inside the radius.
-      amrex::Real sums[4] = {0.0, 0.0, 0.0, 0.0};
+      // {sum_in rho dh dV, sum_in rho dV, sum w rho dh dV, sum w rho dV,
+      //  sum w rho cp dV, sum w rho cv dV, sum w dV}; the kernel-weighted
+      // pair is the fallback when no cell centre lies inside the radius, and
+      // the last three estimate the compression heating in a closed chamber
+      // (cp, cv at the mean of the gas and spark temperatures).
+      amrex::Real sums[7] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
       auto const* leosparm = eos_parms.device_parm();
       for (int lev = 0; lev <= finest_level; ++lev) {
         const amrex::GeometryData gd = geom[lev].data();
@@ -564,12 +566,16 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
         auto r = amrex::ParReduce(
           amrex::TypeList<
             amrex::ReduceOpSum, amrex::ReduceOpSum, amrex::ReduceOpSum,
+            amrex::ReduceOpSum, amrex::ReduceOpSum, amrex::ReduceOpSum,
             amrex::ReduceOpSum>{},
-          amrex::TypeList<amrex::Real, amrex::Real, amrex::Real, amrex::Real>{},
+          amrex::TypeList<
+            amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Real,
+            amrex::Real, amrex::Real>{},
           m_cellVol[lev], amrex::IntVect(0),
           [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
             -> amrex::GpuTuple<
-              amrex::Real, amrex::Real, amrex::Real, amrex::Real> {
+              amrex::Real, amrex::Real, amrex::Real, amrex::Real, amrex::Real,
+              amrex::Real, amrex::Real> {
             const amrex::Real r_c = spark_distance(i, j, k, x0, mmap, gd);
             const amrex::Real w = spark_kernel(r_c, radius, delta);
             const amrex::Real in = (r_c < radius) ? 1.0 : 0.0;
@@ -578,7 +584,7 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
               dV *= static_cast<amrex::Real>(maskma[box_no](i, j, k));
             }
             if (w <= 0.0 && in <= 0.0) {
-              return {0.0, 0.0, 0.0, 0.0};
+              return {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
             }
             auto eos = pele::physics::PhysicsType::eos(leosparm);
             auto const& s = statema[box_no];
@@ -592,14 +598,29 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
             eos.TY2H(spark_temp, Y, h_spark);
             eos.TY2H(s(i, j, k, TEMP), Y, h_gas);
             const amrex::Real q = rho * c2m::H(h_spark - h_gas);
-            return {in * q * dV, in * rho * dV, w * q * dV, w * rho * dV};
+            const amrex::Real T_mid = 0.5 * (s(i, j, k, TEMP) + spark_temp);
+            amrex::Real cp = 0.0;
+            amrex::Real cv = 0.0;
+            eos.TY2Cp(T_mid, Y, cp);
+            eos.TY2Cv(T_mid, Y, cv);
+            return {
+              in * q * dV,
+              in * rho * dV,
+              w * q * dV,
+              w * rho * dV,
+              w * rho * c2m::Cp(cp) * dV,
+              w * rho * c2m::Cp(cv) * dV,
+              w * dV};
           });
         sums[0] += amrex::get<0>(r);
         sums[1] += amrex::get<1>(r);
         sums[2] += amrex::get<2>(r);
         sums[3] += amrex::get<3>(r);
+        sums[4] += amrex::get<4>(r);
+        sums[5] += amrex::get<5>(r);
+        sums[6] += amrex::get<6>(r);
       }
-      amrex::ParallelDescriptor::ReduceRealSum(sums, 4);
+      amrex::ParallelDescriptor::ReduceRealSum(sums, 7);
       amrex::Real dh_mean = 0.0;
       if (sums[1] > 0.0) {
         dh_mean = sums[0] / sums[1];
@@ -621,6 +642,32 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
       if (m_spark_verbose > 0) {
         amrex::Print() << m_spark[n]
                        << " enthalpy rise [J/kg]: " << m_spark_dh[n] << "\n";
+      }
+      // Closed chamber: the spark raises p0 by about (gamma - 1) E / V, and
+      // the compression heats the kernel gas by about dp0 / (rho cp) on top
+      // of the requested rise dh / cp, a fraction (gamma - 1) V_kernel / V
+      // of it (exact for a kernel filling the chamber with no flow; more for
+      // kernel gas that expands, as it is less dense)
+      if (
+        m_closed_chamber != 0 && m_uncoveredVol > 0.0 && sums[5] > 0.0 &&
+        m_spark_dh[n] > 0.0) {
+        const amrex::Real gamma = sums[4] / sums[5];
+        const amrex::Real rise = m_spark_dh[n] * sums[3] / sums[4];
+        const amrex::Real overshoot =
+          (gamma - 1.0) * sums[6] / m_uncoveredVol * rise;
+        if (m_spark_verbose > 0) {
+          amrex::Print() << m_spark[n]
+                         << " closed chamber compression heating estimate [K]: "
+                         << overshoot << "\n";
+        }
+        if (overshoot > 0.05 * rise) {
+          amrex::Warning(
+            m_spark[n] +
+            ": closed chamber: the pressure rise of a spark this " +
+            "large heats the gas by about " + std::to_string(overshoot) +
+            " K beyond its temp (a rise of " + std::to_string(rise) +
+            " K); use an energy input to set the energy instead");
+        }
       }
     }
     if ((temp_input ? m_spark_dh[n] : m_spark_energy[n]) <= 0.0) {

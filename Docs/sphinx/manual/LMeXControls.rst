@@ -300,7 +300,12 @@ PeleLMeX algorithm
     # release; the energy this takes is not known beforehand and is reported
     # when the spark ends (spark_verbose > 0). The smoothed edge needs to be
     # resolved: a warning is printed when it spans more than half the radius
-    # (refine the spark region, or lower width_cells or width). Before energy
+    # (refine the spark region, or lower width_cells or width). In a closed
+    # chamber the spark also raises the thermodynamic pressure, and the
+    # compression heats the gas beyond temp, by about (gamma - 1) V_kernel / V
+    # of the requested rise (more for kernel gas that expands): a warning is
+    # printed when that exceeds 5% (spark_verbose > 0 prints the estimate);
+    # use energy to set the energy of a large spark in a closed vessel. Before energy
     # was added, temp set a power rho(t) h(temp) / duration inside the radius
     # (absolute enthalpy, sharp switch). The enthalpy rise of temp and a ramp
     # given in steps are frozen during the run and kept in the checkpoint
