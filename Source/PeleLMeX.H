@@ -927,7 +927,30 @@ public:
     const int add_gradP,
     const amrex::Real a_extRhoExplicit = 1.0);
 
-  void addSpark(const PeleLM::TimeStamp a_time);
+  //! Add the spark power at the time of \p a_time (a point value: the
+  //! scalar update takes 0.5 (S^n + S^{n+1}) with ext_sources_SDC).
+  //! An energy input is a fixed power density; a temperature input heats at
+  //! a fixed rate per unit mass, so its power density follows the density.
+  //! The t^n call of a regular step (\p a_is_initIter == 0) also freezes the
+  //! enthalpy rise of a temperature input and accumulates the
+  //! deposited-energy diagnostic.
+  void addSpark(const PeleLM::TimeStamp a_time, const int a_is_initIter = 0);
+
+  //! Freeze the spark ramp widths and shorten \p a_dt so a step lands on
+  //! each end of the linear power ramps.
+  amrex::Real limitDtForSparks(amrex::Real a_dt);
+
+  //! Spark \p n's ramp half-width: frozen, else from its inputs and \p a_dt.
+  [[nodiscard]] amrex::Real sparkTau(int n, amrex::Real a_dt) const;
+
+  //! Spark \p n's inputs that its run-time state is derived from.
+  [[nodiscard]] amrex::Vector<amrex::Real> sparkInputs(int n) const;
+
+  //! Spark state derived during the run (enthalpy rise, ramp half-width,
+  //! start, deposited energy) in <checkpoint>/Sparks, so a restart during a
+  //! spark keeps it; restored only if the spark's inputs are unchanged.
+  void writeSparkCheckpoint(const std::string& a_dir) const;
+  void readSparkCheckpoint(const std::string& a_dir);
 
   void addScalarVarianceSources(const PeleLM::TimeStamp a_time);
 
@@ -2404,6 +2427,30 @@ public:
   amrex::Vector<amrex::Vector<amrex::Real>> m_spark_location;
   amrex::Vector<amrex::Real> m_spark_temp;
   amrex::Vector<amrex::Real> m_spark_radius;
+  // Edge width w: in cells of the finest level holding the spark centre,
+  // or (when width > 0) a fixed physical width [m]
+  amrex::Vector<amrex::Real> m_spark_width_cells;
+  amrex::Vector<amrex::Real> m_spark_width;
+  // Ramp half-width tau of the power switch on and off: a fixed time
+  // ramp_time [s], or ramp_steps x the step size, frozen before the ramp
+  // (m_spark_tau, < 0 until then). m_spark_t0 is the switch-on time: the
+  // input time, later if the ramp would otherwise start before it is frozen
+  amrex::Vector<amrex::Real> m_spark_t0;
+  amrex::Vector<amrex::Real> m_spark_ramp_time;
+  amrex::Vector<amrex::Real> m_spark_ramp_steps;
+  amrex::Vector<amrex::Real> m_spark_tau;
+  // Energy deposited so far (trapezoidal, as the scalar update sees it)
+  amrex::Vector<amrex::Real> m_spark_deposited;
+  // Spark energy (energy input; < 0 for a temperature input)
+  amrex::Vector<amrex::Real> m_spark_energy;
+  // Temperature input: mass-averaged enthalpy rise to the spark temperature
+  // [J/kg], frozen at ignition (< 0 until then), and the power and time of
+  // the last step start, for the deposited energy
+  amrex::Vector<amrex::Real> m_spark_dh;
+  amrex::Vector<amrex::Real> m_spark_last_power;
+  amrex::Vector<amrex::Real> m_spark_last_time;
+  // Under-resolved edge already reported
+  amrex::Vector<int> m_spark_edge_warned;
 
   // DivU ? default ON when not incompressible
   int m_has_divu = 1;

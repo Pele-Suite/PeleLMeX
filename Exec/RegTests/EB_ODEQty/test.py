@@ -1,24 +1,9 @@
 import os
-import re
 import numpy as np
 import pandas as pd
 import unittest
 
-def read_last_dataset(path, **read_csv_kwargs):
-    """Read only the most-recently-appended block from a header-repeating CSV.
-
-    The file is assumed to have the same column-header line at the start
-    of every appended block. This finds the last occurrence of that line
-    and returns a DataFrame of just the rows after it, with the header
-    taken from that line. Extra kwargs are forwarded to pandas.read_csv.
-    """
-    with open(path) as f:
-        header = f.readline().rstrip('\n')
-        last_header_lineno = 0  # 0 = the very first header at the top
-        for lineno, line in enumerate(f, start=1):
-            if line.rstrip('\n') == header:
-                last_header_lineno = lineno
-    return pd.read_csv(path, skiprows=last_header_lineno, **read_csv_kwargs)
+from odeqty_common import inp_param, int_H, read_last_dataset
 
 def load_extremas(cols):
     """Last run's temporals/tempExtremas columns, as numbers (no NaNs)"""
@@ -29,14 +14,6 @@ def load_extremas(cols):
     if data.isnull().any().any():
         raise ValueError("Data contains NaN values after conversion.")
     return data
-
-def inp_param(inp_file, key, default=None):
-    """Value of `key = value` in an input file (default if absent)"""
-    with open(inp_file) as f:
-        m = re.search(re.escape(key) + r"\s*=\s*([\d\.eE+-]+)", f.read())
-    if m is None and default is None:
-        raise KeyError(key)
-    return float(m.group(1)) if m else default
 
 @unittest.skipUnless(
     os.path.exists("composition-test-2d.inp"), "not the composition test"
@@ -80,18 +57,13 @@ class CompTestCase(unittest.TestCase):
         # Exact solutions: d(rhoY_CO2)/dt = k H(t) rhoY_CO2, with H the
         # smoothstep switch-on over [ts, ts + w] (a step when w = 0), so
         # rhoY_CO2 = CO2_0 exp(k int_0^t H)
-        tau = np.maximum(time - ts, 0.0)
-        if w > 0:
-            s = np.minimum(tau / w, 1.0)
-            int_H = w * (s**3 - 0.5 * s**4) + np.maximum(tau - w, 0.0)
-        else:
-            int_H = tau
+        H_int = int_H(time, ts, w)
         exact_rhoY = {
             "AR": AR_0,
             "N2": N2_0,
-            "CO2": CO2_0 * np.exp(k * int_H)
+            "CO2": CO2_0 * np.exp(k * H_int)
         }
-        exact_density = rho_0 + CO2_0 * (np.exp(k * int_H) - 1)
+        exact_density = rho_0 + CO2_0 * (np.exp(k * H_int) - 1)
         exact_Y = pd.DataFrame({
             key: exact_rhoY[key] / exact_density for key in var_names},
             index=data.index)

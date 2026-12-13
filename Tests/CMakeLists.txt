@@ -394,6 +394,53 @@ else()
     # External sources against their analytic solution
     pele_add_case(NAME composition-test-${PELE_DIM}d EXE_DIR EB_ODEQty
                   CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})
+    # Its time order: the same case at dt/2 and dt/4 (composition-test-2d is
+    # dt), order.py checks the error at t = 0.01 falls as dt^2
+    pele_add_case(NAME composition-order-${PELE_DIM}d-dt2 EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp
+                  OPTIONS ${TEMPORALS} amr.fixed_dt=5.0e-4 amr.max_step=20)
+    pele_add_case(NAME composition-order-${PELE_DIM}d-dt4 EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp
+                  CHECKS script CHECK_SCRIPT order.py
+                  OPTIONS ${TEMPORALS} amr.fixed_dt=2.5e-4 amr.max_step=40)
+    set_tests_properties(composition-test-${PELE_DIM}d composition-order-${PELE_DIM}d-dt2
+                         PROPERTIES FIXTURES_SETUP composition-order)
+    set_tests_properties(composition-order-${PELE_DIM}d-dt4
+                         PROPERTIES FIXTURES_REQUIRED composition-order)
+    # A spark covering the composition case's closed cell: the internal energy
+    # rises by exactly the energy deposited (spark.py). The energy sparks
+    # start and end off the dt grid, with a fixed ramp time, so the ramp ends
+    # fall unevenly inside steps and their trapezoidal errors do not cancel:
+    # with ext_sources_SDC the step limiter must land steps on them, without
+    # it the step-average power must be used. The temperature spark ramps
+    # over a step (ramp_steps)
+    set(SPARK_0D ${TEMPORALS} amr.max_step=100 peleLM.user_defined_ext_sources=0
+        peleLM.sparks=s1 peleLM.spark_verbose=1 "peleLM.s1.location=0.005 0.005"
+        peleLM.s1.radius=1.0 peleLM.s1.width_cells=0)
+    set(SPARK_0D_ENERGY peleLM.s1.energy=1.0 peleLM.s1.time=2.15e-3
+        peleLM.s1.duration=4.3e-3 peleLM.s1.ramp_time=3.0e-4)
+    pele_add_case(NAME spark-energy-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
+                  OPTIONS ${SPARK_0D} ${SPARK_0D_ENERGY})
+    pele_add_case(NAME spark-energy-nosdc-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
+                  OPTIONS ${SPARK_0D} ${SPARK_0D_ENERGY} peleLM.ext_sources_SDC=0)
+    # Restarted mid-spark: the checkpointed spark state gives the same run
+    pele_add_case(NAME spark-temp-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp
+                  CHECKS script restart CHECK_SCRIPT spark.py RESTART_STEP 4
+                  OPTIONS ${SPARK_0D} peleLM.s1.temp=1000.0 peleLM.s1.time=0.002
+                          peleLM.s1.duration=0.004)
+    # A sharp switch-on on a step: its deposited energy starts a step early
+    pele_add_case(NAME spark-temp-sharp-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
+                  OPTIONS ${SPARK_0D} peleLM.s1.temp=1000.0 peleLM.s1.time=0.002
+                          peleLM.s1.duration=0.004 peleLM.s1.ramp_steps=0)
+    # A spark at t = 0: delayed so its switch-on ramp starts at t = 0
+    pele_add_case(NAME spark-energy-t0-${PELE_DIM}d EXE_DIR EB_ODEQty
+                  INPUT composition-test-${PELE_DIM}d.inp CHECKS script CHECK_SCRIPT spark.py
+                  OPTIONS ${SPARK_0D} peleLM.s1.energy=1.0 peleLM.s1.time=0.0
+                          peleLM.s1.duration=0.004)
     # An injection at the mean temperature holds T at T_mean (test.py)
     pele_add_case(NAME isothermal-injection-${PELE_DIM}d EXE_DIR EB_ODEQty
                   CHECKS bounds script CHECK_SCRIPT test.py OPTIONS ${TEMPORALS})

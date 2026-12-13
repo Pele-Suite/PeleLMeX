@@ -553,6 +553,18 @@ PeleLM::readParameters()
     m_spark_location.resize(m_n_sparks);
     m_spark_temp.resize(m_n_sparks);
     m_spark_radius.resize(m_n_sparks);
+    m_spark_width_cells.resize(m_n_sparks);
+    m_spark_energy.resize(m_n_sparks, -1.0);
+    m_spark_width.resize(m_n_sparks);
+    m_spark_ramp_time.resize(m_n_sparks);
+    m_spark_ramp_steps.resize(m_n_sparks);
+    m_spark_tau.resize(m_n_sparks, -1.0);
+    m_spark_t0.resize(m_n_sparks);
+    m_spark_deposited.resize(m_n_sparks, 0.0);
+    m_spark_dh.resize(m_n_sparks, -1.0);
+    m_spark_last_power.resize(m_n_sparks, 0.0);
+    m_spark_last_time.resize(m_n_sparks, -1.0);
+    m_spark_edge_warned.resize(m_n_sparks, 0);
     if (m_n_sparks > 0) {
       m_spark_verbose = amrex::max<int>(m_verbose - 2, 0);
     }
@@ -562,11 +574,61 @@ PeleLM::readParameters()
       std::string spark_prefix = "peleLM." + m_spark[n];
       amrex::ParmParse pps(spark_prefix);
       pps.get("time", m_spark_time[n]);
+      m_spark_t0[n] = m_spark_time[n];
       pps.get("duration", m_spark_duration[n]);
       m_spark_location[n].resize(AMREX_SPACEDIM);
       pps.getarr("location", m_spark_location[n], 0, AMREX_SPACEDIM);
-      pps.get("temp", m_spark_temp[n]);
+      // Spark strength: an energy [J; J/m in 2D Cartesian], deposited at a
+      // fixed power density, or a temperature the gas inside the radius is
+      // heated to, at a fixed rate per unit mass.  Exactly one of the two.
+      const bool has_energy = pps.contains("energy");
+      const bool has_temp = pps.contains("temp");
+      if (has_energy == has_temp) {
+        amrex::Abort(m_spark[n] + ": give exactly one of energy or temp");
+      }
+      m_spark_temp[n] = -1.0;
+      if (has_energy) {
+        pps.get("energy", m_spark_energy[n]);
+        if (m_spark_energy[n] <= 0.0) {
+          amrex::Abort(m_spark[n] + ": energy must be > 0");
+        }
+      } else {
+        pps.get("temp", m_spark_temp[n]);
+        if (m_spark_temp[n] <= 0.0) {
+          amrex::Abort(m_spark[n] + ": temp must be > 0");
+        }
+      }
       pps.get("radius", m_spark_radius[n]);
+      // Edge width: in cells of the grid resolving the spark, or a fixed
+      // physical width (takes precedence)
+      m_spark_width_cells[n] = 1.0;
+      pps.query("width_cells", m_spark_width_cells[n]);
+      m_spark_width[n] = -1.0;
+      if (
+        pps.query("width", m_spark_width[n]) != 0 && m_spark_width[n] <= 0.0) {
+        amrex::Abort(
+          m_spark[n] + ": width must be > 0 (width_cells = 0 for a top-hat)");
+      }
+      // Ramp half-width: in steps (frozen from the step size just before
+      // the ramp), or a fixed time (takes precedence)
+      m_spark_ramp_steps[n] = 1.0;
+      pps.query("ramp_steps", m_spark_ramp_steps[n]);
+      m_spark_ramp_time[n] = -1.0;
+      if (
+        pps.query("ramp_time", m_spark_ramp_time[n]) != 0 &&
+        m_spark_ramp_time[n] < 0.0) {
+        amrex::Abort(m_spark[n] + ": ramp_time must be >= 0");
+      }
+      if (m_spark_ramp_time[n] < 0.0 && m_spark_ramp_steps[n] < 0.0) {
+        amrex::Abort(m_spark[n] + ": ramp_steps must be >= 0");
+      }
+      if (m_spark_duration[n] <= 0.0) {
+        amrex::Abort(m_spark[n] + ": duration must be > 0");
+      }
+      if (m_spark_radius[n] <= 0.0 || m_spark_width_cells[n] < 0.0) {
+        amrex::Abort(
+          m_spark[n] + ": radius must be > 0 and width_cells must be >= 0");
+      }
     }
     if (m_spark_verbose > 0) {
       amrex::Print() << "Spark list: \n";
@@ -580,10 +642,27 @@ PeleLM::readParameters()
           amrex::Print() << m_spark_location[n][d] << " ";
         }
         amrex::Print() << "\n";
-        amrex::Print() << "Spark " << n << " temperature: " << m_spark_temp[n]
-                       << "\n";
+        if (m_spark_temp[n] > 0.0) {
+          amrex::Print() << "Spark " << n << " temperature: " << m_spark_temp[n]
+                         << "\n";
+        } else {
+          amrex::Print() << "Spark " << n << " energy: " << m_spark_energy[n]
+                         << "\n";
+        }
         amrex::Print() << "Spark " << n << " radius: " << m_spark_radius[n]
                        << "\n";
+        amrex::Print() << "Spark " << n << " cosine edge, width ";
+        if (m_spark_width[n] > 0.0) {
+          amrex::Print() << m_spark_width[n] << " m\n";
+        } else {
+          amrex::Print() << m_spark_width_cells[n] << " cells\n";
+        }
+        amrex::Print() << "Spark " << n << " linear ramps, half-width ";
+        if (m_spark_ramp_time[n] >= 0.0) {
+          amrex::Print() << m_spark_ramp_time[n] << " s\n";
+        } else {
+          amrex::Print() << m_spark_ramp_steps[n] << " steps\n";
+        }
       }
     }
   }

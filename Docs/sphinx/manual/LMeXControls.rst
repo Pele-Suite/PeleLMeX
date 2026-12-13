@@ -281,10 +281,27 @@ PeleLMeX algorithm
     peleLM.spark_verbose = 0               # [OPT, DEF=0] Verbosity of spark ignition
     peleLM.sparks = spark1 spark2 ...      # [OPT] List of spark names - multiple can be given
     peleLM.spark1.location = 0.0 0.0 0.0   # [OPT] Spark location (in x,y,z coordinates) [m]
-    peleLM.spark1.temp = 2000.0            # [OPT] Temperature of the spark [K]
-    peleLM.spark1.radius = 1e-3            # [OPT] Radius of the spark [m]
+    peleLM.spark1.energy = 1e-3            # [OPT] Energy deposited by the spark in the computational domain [J; J/m in 2D Cartesian]. Give energy or temp, not both. A spark cut by a symmetry plane gets all of it: give the energy of the simulated part
+    peleLM.spark1.temp = 2000.0            # [OPT] Alternative to energy [K]: the gas inside the radius is heated to this temperature, at a fixed rate per unit mass dh / duration, with dh = <rho (h(temp) - h(T))> / <rho> over the sphere at ignition. See the note below
+    peleLM.spark1.radius = 1e-3            # [OPT] Radius of the spark [m]. The energy is spread with a smoothed sphere of this radius
+    peleLM.spark1.width_cells = 1.0        # [OPT, DEF=1] Width w of the smoothed cosine edge, 0.5(1 + sin((radius - r)/w)) over |radius - r| < pi/2 w, in cells of the finest level holding the spark centre; 0 gives a top-hat. The injected energy is that of a sphere of the given radius whatever the width
+    peleLM.spark1.width = 5e-4             # [OPT] Fixed physical width w of the edge [m]; overrides width_cells
     peleLM.spark1.duration = 1e-3          # [OPT] Duration of the spark [s]
-    peleLM.spark1.time = 1e-2              # [OPT] Time when spark starts [s]
+    peleLM.spark1.time = 1e-2              # [OPT] Time when spark starts [s]: the middle of the switch-on ramp (the power ramps up linearly from 1 ramp half-width earlier; a spark whose ramp would start before the current time, e.g. time = 0, is delayed so it starts then)
+    peleLM.spark1.ramp_steps = 1.0         # [OPT, DEF=1] Half-width of the linear power ramps in steps (dt is shortened to land a step on each end of the ramps, so the trapezoidal source with ext_sources_SDC is exact; without it the exact step-average power is used), frozen from the step size just before the ramp; 0 switches sharply
+    peleLM.spark1.ramp_time = 1e-5         # [OPT] Fixed ramp half-width [s]; overrides ramp_steps
+    # energy: a fixed power density in a fixed region. Gas at the centre
+    # stays in it while heated gas expands out, so it ends far hotter than
+    # the mean (about T0 exp(e / (rho0 cp T0)) for an energy density e,
+    # without conduction). temp: a fixed heating rate per unit mass, so the
+    # gas left in the kernel reaches temp; the energy this takes is reported
+    # when the spark ends (spark_verbose > 0). In a closed chamber the
+    # pressure rise heats the gas beyond temp by about (gamma - 1) V_kernel / V
+    # of the rise: a warning is printed above 5%; use energy there. A warning
+    # is also printed when the edge spans more than half the radius. The
+    # enthalpy rise, frozen ramp and deposited energy are kept in <chk>/Sparks,
+    # and restored on restart if the spark's inputs are unchanged. (Before
+    # energy was added, temp set a power rho h(temp) / duration, sharp switch.)
 
     peleLM.aux_vars = a b ...              # [OPT] Names of auxiliary variables
     peleLM.a.advect = 1                    # [OPT, DEF = 1] Flag whether this variable is advected
