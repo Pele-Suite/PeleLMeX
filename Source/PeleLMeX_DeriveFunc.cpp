@@ -2,12 +2,10 @@
 #include "PeleLMeX.H"
 #include "PeleLMeX_K.H"
 #include "PeleLMeX_DeriveFunc.H"
-#include "PeleLMeX_Utils.H"
 
 #include <PelePhysics.H>
 #include <mechanism.H>
 #ifdef AMREX_USE_EB
-#include <AMReX_EBFabFactory.H>
 #include <AMReX_EBFArrayBox.H>
 #endif
 
@@ -91,24 +89,16 @@ pelelmex_derheatrelease(
       HRR(i, j, k) = mani_hrr;
     });
 #else
-  amrex::FArrayBox EnthFab;
-  EnthFab.resize(bx, NUM_SPECIES, amrex::The_Async_Arena());
-
   auto const temp = statefab.const_array(TEMP);
-  auto const& Hi = EnthFab.array();
   auto HRR = derfab.array(dcomp);
   auto const react = reactfab.const_array();
   auto const* leosparm = a_pelelm->eos_parms.device_parm();
   amrex::ParallelFor(
-    bx, [temp, Hi, leosparm, HRR,
+    bx, [temp, leosparm, HRR,
          react] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
-      getHGivenT(i, j, k, temp, Hi, leosparm);
-      HRR(i, j, k) = 0.0;
-      for (int n = 0; n < NUM_SPECIES; ++n) {
-        HRR(i, j, k) -= Hi(i, j, k, n) * react(i, j, k, n);
-      }
+      HRR(i, j, k) =
+        getHeatReleaseGivenT(temp(i, j, k), react, i, j, k, leosparm);
     });
-  amrex::Gpu::streamSynchronize();
 #endif
 }
 

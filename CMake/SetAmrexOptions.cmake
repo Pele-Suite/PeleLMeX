@@ -16,8 +16,11 @@ set(AMReX_ASCENT ${PELE_ENABLE_ASCENT})
 set(AMReX_SENSEI OFF)
 set(AMReX_CONDUIT ${PELE_ENABLE_ASCENT})
 set(AMReX_HYPRE ${PELE_ENABLE_HYPRE})
-set(AMReX_FPE OFF)
-set(AMReX_ASSERTIONS OFF)
+# Off unless the configure turns them on (CI's test legs and the testing
+# presets do): as cache defaults, not plain set()s, which would override
+# -DAMReX_ASSERTIONS=ON and a preset's value without a word
+set(AMReX_FPE OFF CACHE BOOL "Enable Floating Point Exceptions checks")
+set(AMReX_ASSERTIONS OFF CACHE BOOL "Enable assertions")
 set(AMReX_BASE_PROFILE OFF)
 set(AMReX_TINY_PROFILE ${PELE_ENABLE_TINY_PROFILE})
 set(AMReX_TRACE_PROFILE OFF)

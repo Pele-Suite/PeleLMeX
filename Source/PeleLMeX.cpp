@@ -1,4 +1,5 @@
 #include <PeleLMeX.H>
+#include <turbinflow.H>
 #include <memory>
 
 #ifdef PELE_USE_SPRAY
@@ -14,7 +15,10 @@ pele::physics::PeleParams<
   pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type>>
   PeleLM::eos_parms;
 
-PeleLM::PeleLM() = default;
+PeleLM::PeleLM()
+  : turb_inflow(std::make_unique<pele::physics::turbinflow::TurbInflow>())
+{
+}
 
 PeleLM::~PeleLM()
 {
@@ -180,11 +184,13 @@ PeleLM::getDensityVect(const TimeStamp a_time)
     }
   } else {
     for (int lev = 0; lev <= finest_level; ++lev) {
+      // Valid cells only: the half-time density is a coefficient (velocity
+      // diffusion, projection), read where it is defined
       const amrex::Real time = getTime(lev, a_time);
       r.push_back(
         std::make_unique<amrex::MultiFab>(
-          grids[lev], dmap[lev], 1, m_nGrowState));
-      fillpatch_density(lev, time, *(r[lev]), 0, m_nGrowState);
+          grids[lev], dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev)));
+      fillpatch_density(lev, time, *(r[lev]), 0, 0);
     }
   }
   return r;

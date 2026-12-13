@@ -1,0 +1,35 @@
+name: PeleLMeX-Nightly
+
+# Every night: PeleLMeX's 3D tests (DodecaneLu, TurbInflow and the rest) with
+# AMReX-Hydro, PelePhysics and PelePhysics' AMReX moved to their development
+# branches, so that a change there which breaks PeleLMeX shows the next
+# morning, not at the next submodule bump. Release with AMReX's assertions,
+# as ci.yml's Tests; nothing to compare with (the base branch's golds are
+# made at the pinned submodules). A manual run tests the branch it is run on.
+on:
+  workflow_dispatch:
+  schedule:
+    # After PelePhysics' and AMReX's nightly merges have settled
+    - cron: '0 2 * * *'
+
+concurrency:
+  group: ${{github.workflow}}-${{github.ref}}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The ref is the PelePhysics submodule's commit: bump them together. The
+  # workflow and its scripts stay at that commit; only the code moves.
+  Tests:
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
+    with:
+      python-packages: pytest pandas numpy scipy matplotlib
+      # The checkout is shallow: fetch each development tip. SUNDIALS stays
+      # at the commit PelePhysics development pins (it moves it deliberately).
+      configs: >-
+        [{"name": "nightly-3d", "label": "gcc, 3D, submodules at development", "mpi": true,
+          "setup": "for s in Submodules/AMReX-Hydro Submodules/PelePhysics Submodules/PelePhysics/Submodules/amrex; do git -C $s fetch --depth 1 origin development && git -C $s checkout --detach FETCH_HEAD; done && git -C Submodules/PelePhysics submodule update --init --depth 1 Submodules/sundials && git submodule status --recursive",
+          "cmake_args": "-DAMReX_ASSERTIONS=ON -DPELE_DIM=3", "ctest_args": "-LE no-ci"}]

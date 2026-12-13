@@ -23,5 +23,5 @@ cell centres), and `input.3d_TanhStretch_rt_amr` on the same tanh mesh with
 a refined level covering the inflow face (level 0 exact, level 1 checked
 against interpolation in the file's Xi at the fine positions).
 `check_inflow_roundtrip.py` scores all of them (`--level` selects the AMR
-level of the ghost dump); the exact commands are in
-`.github/workflows/linux.yml`.
+level of the ghost dump); the exact commands are in `regtest_checks.sh`,
+which the CTest tests (`turbinflow-*`, `Tests/CMakeLists.txt`) run.

@@ -88,7 +88,6 @@ particles.cfl           = 2.
 particles.mom_transfer  = 1
 particles.mass_transfer = 1
 particles.write_ascii_files = 0
-particles.parcel_size = 10.
 
 amrex.regtest_reduction=1
 #amrex.fpe_trap_invalid = 1

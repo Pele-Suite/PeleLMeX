@@ -1,6 +1,6 @@
 name: CleanUpCache
 
-# After a PeleLMeX-CI, unitTest or PeleLMeX_linux run on development,
+# After a PeleLMeX-CI or PeleLMeX-Nightly run on development,
 # PelePhysics' CleanUpCache keeps the newest ccache of each job and deletes
 # the older ones. Only development saves caches, so PR runs leave nothing to clean up.
 # Not the Hypre install: after a Hypre version or toolchain change, KeepHypre
@@ -8,7 +8,7 @@ name: CleanUpCache
 # --key hypre-, gh cache delete). The ref is the PelePhysics submodule's commit.
 on:
   workflow_run:
-    workflows: [PeleLMeX-CI, unitTest, PeleLMeX_linux]
+    workflows: [PeleLMeX-CI, PeleLMeX-Nightly]
     types:
       - completed
 
@@ -19,4 +19,4 @@ jobs:
       actions: write
       contents: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/cleanup-cache.yml@080c83d5a793e2a9b556402b2a2101554cd93231
+    uses: Pele-Suite/PelePhysics/.github/workflows/cleanup-cache.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7

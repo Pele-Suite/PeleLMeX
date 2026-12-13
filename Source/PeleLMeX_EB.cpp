@@ -1,12 +1,10 @@
 #include <PeleLMeX.H>
-#include <PeleLMeX_K.H>
 #include <PeleLMeX_Utils.H>
 #include <pelelmex_prob.H>
 
 #ifdef AMREX_USE_EB
 #include <PeleLMeX_BCfillEB.H>
 #include <AMReX_EB2.H>
-#include <AMReX_EB2_IF.H>
 #include <AMReX_EB_Redistribution.H>
 #include <AMReX_EBMFInterpolater.H>
 

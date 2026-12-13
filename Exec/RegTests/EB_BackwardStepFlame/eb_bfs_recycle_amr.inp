@@ -45,6 +45,7 @@ peleLM.use_inlet_from_plane    = 1
 peleLM.inlet_plane_dir         = 0
 peleLM.inlet_plane_position    = 0.03
 peleLM.inlet_plane_warmup_steps = 0
+peleLM.inlet_plane_avg_window   = 1.0e-4   # EMA branch (alpha = min(1, dt/window))
 
 #---------------------- Time Stepping CONTROL --------------------
 amr.max_step = 10
