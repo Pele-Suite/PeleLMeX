@@ -9,7 +9,8 @@ PeleLM::LevelData::LevelData(
   const int a_nAux,
   const int a_nGrowState,
   const int a_use_soret,
-  const int a_do_les)
+  const int a_do_les,
+  const LevelData* a_shareDiffusivity)
 {
   if (a_incompressible != 0) {
     state.define(
@@ -38,7 +39,11 @@ PeleLM::LevelData::LevelData(
     if (a_has_divu != 0) {
       divu.define(ba, dm, 1, 1, amrex::MFInfo(), factory);
     }
-    if (a_use_soret != 0) {
+    if (a_shareDiffusivity != nullptr) {
+      diff_cc = amrex::MultiFab(
+        a_shareDiffusivity->diff_cc, amrex::make_alias, 0,
+        a_shareDiffusivity->diff_cc.nComp());
+    } else if (a_use_soret != 0) {
       diff_cc.define(ba, dm, 2 * NUM_SPECIES + 2, 1, amrex::MFInfo(), factory);
     } else {
       diff_cc.define(ba, dm, NUM_SPECIES + 2, 1, amrex::MFInfo(), factory);
@@ -52,7 +57,12 @@ PeleLM::LevelData::LevelData(
   }
   if (a_nAux > 0) {
     auxiliaries.define(ba, dm, a_nAux, a_nGrowState, amrex::MFInfo(), factory);
-    diff_aux_cc.define(ba, dm, a_nAux, 1, amrex::MFInfo(), factory);
+    if (a_shareDiffusivity != nullptr) {
+      diff_aux_cc = amrex::MultiFab(
+        a_shareDiffusivity->diff_aux_cc, amrex::make_alias, 0, a_nAux);
+    } else {
+      diff_aux_cc.define(ba, dm, a_nAux, 1, amrex::MFInfo(), factory);
+    }
   }
 }
 
@@ -96,7 +106,6 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
   const amrex::Vector<amrex::DistributionMapping>& dm,
   const amrex::Vector<std::unique_ptr<amrex::FabFactory<amrex::FArrayBox>>>&
     factory,
-  const int nGrowAdv,
   const int a_use_wbar,
   const int a_use_soret,
   const int a_nAux,
@@ -107,14 +116,13 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
     // Define MFs
     for (int lev = 0; lev <= a_finestLevel; ++lev) {
       Dnp1.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
     }
     if (a_nAux > 0) {
       Dnp1_aux.reserve(a_finestLevel + 1);
       for (int lev = 0; lev <= a_finestLevel; ++lev) {
         Dnp1_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
       }
     }
   } else {
@@ -139,18 +147,14 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
     // Define MFs
     for (int lev = 0; lev <= a_finestLevel; ++lev) {
       Dn.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
       Dnp1.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
       Dhat.emplace_back(
-        ba[lev], dm[lev], NUM_SPECIES + 2, nGrowAdv, amrex::MFInfo(),
-        *factory[lev]);
+        ba[lev], dm[lev], NUM_SPECIES + 2, 0, amrex::MFInfo(), *factory[lev]);
       if (a_use_wbar != 0) {
         Dwbar.emplace_back(
-          ba[lev], dm[lev], NUM_SPECIES, nGrowAdv, amrex::MFInfo(),
-          *factory[lev]);
+          ba[lev], dm[lev], NUM_SPECIES, 0, amrex::MFInfo(), *factory[lev]);
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           const amrex::BoxArray& faceba =
             amrex::convert(ba[lev], amrex::IntVect::TheDimensionVector(idim));
@@ -160,8 +164,7 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
       }
       if (a_use_soret != 0) {
         DT.emplace_back(
-          ba[lev], dm[lev], NUM_SPECIES, nGrowAdv, amrex::MFInfo(),
-          *factory[lev]);
+          ba[lev], dm[lev], NUM_SPECIES, 0, amrex::MFInfo(), *factory[lev]);
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           const amrex::BoxArray& faceba =
             amrex::convert(ba[lev], amrex::IntVect::TheDimensionVector(idim));
@@ -171,11 +174,11 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
       }
       if (a_nAux > 0) {
         Dn_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
         Dnp1_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
         Dhat_aux.emplace_back(
-          ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+          ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
       }
     }
   }
@@ -320,11 +323,9 @@ PeleLM::copyTransportOldToNew()
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(
       m_leveldata_new[lev]->visc_cc, m_leveldata_old[lev]->visc_cc, 0, 0, 1, 1);
-    if (m_incompressible == 0) {
-      amrex::MultiFab::Copy(
-        m_leveldata_new[lev]->diff_cc, m_leveldata_old[lev]->diff_cc, 0, 0,
-        NUM_SPECIES + 2, 1);
+    // diff_cc and diff_aux_cc are shared by the old and new level data
 #ifdef PELE_USE_PLASMA
+    if (m_incompressible == 0) {
       amrex::MultiFab::Copy(
         m_leveldata_new[lev]->diffE_cc, m_leveldata_old[lev]->diffE_cc, 0, 0, 1,
         1);
@@ -334,13 +335,8 @@ PeleLM::copyTransportOldToNew()
       amrex::MultiFab::Copy(
         m_leveldata_new[lev]->mob_cc, m_leveldata_old[lev]->mob_cc, 0, 0,
         NUM_IONS, 1);
+    }
 #endif
-    }
-    if (m_nAux > 0) {
-      amrex::MultiFab::Copy(
-        m_leveldata_new[lev]->diff_aux_cc, m_leveldata_old[lev]->diff_aux_cc, 0,
-        0, m_nAux, 1);
-    }
   }
 }
 
@@ -349,12 +345,10 @@ PeleLM::copyDiffusionOldToNew(const std::unique_ptr<AdvanceDiffData>& diffData)
 {
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(
-      diffData->Dnp1[lev], diffData->Dn[lev], 0, 0, NUM_SPECIES + 2,
-      m_nGrowAdv);
+      diffData->Dnp1[lev], diffData->Dn[lev], 0, 0, NUM_SPECIES + 2, 0);
     if (m_nAux > 0) {
       amrex::MultiFab::Copy(
-        diffData->Dnp1_aux[lev], diffData->Dn_aux[lev], 0, 0, m_nAux,
-        m_nGrowAdv);
+        diffData->Dnp1_aux[lev], diffData->Dn_aux[lev], 0, 0, m_nAux, 0);
     }
   }
 }

@@ -137,24 +137,33 @@ public:
   PeleLM* m_pelelm;
 
 #ifdef AMREX_USE_EB
-  // Scalar diffusion apply operator
-  std::unique_ptr<amrex::MLEBABecLap> m_scal_apply_op;
-
-  // Scalar diffusion solve operator
-  std::unique_ptr<amrex::MLEBABecLap> m_scal_solve_op;
-
-  // Poisson-like operator for gradients
-  std::unique_ptr<amrex::MLEBABecLap> m_gradient_op;
+  using ScalOp = amrex::MLEBABecLap;
 #else
-  // Scalar diffusion apply operator
-  std::unique_ptr<amrex::MLABecLaplacian> m_scal_apply_op;
+  using ScalOp = amrex::MLABecLaplacian;
+#endif
+  // Scalar diffusion apply operator (no coarsening). Null when the solve
+  // operator serves for the applies too: see applyOp
+  std::unique_ptr<ScalOp> m_scal_apply_op;
 
   // Scalar diffusion solve operator
-  std::unique_ptr<amrex::MLABecLaplacian> m_scal_solve_op;
+  std::unique_ptr<ScalOp> m_scal_solve_op;
 
-  // Poisson-like operator for gradients
-  std::unique_ptr<amrex::MLABecLaplacian> m_gradient_op;
-#endif
+  // Poisson-like operator for gradients, built on first use
+  mutable std::unique_ptr<ScalOp> m_gradient_op;
+
+  [[nodiscard]] std::unique_ptr<ScalOp>
+  makeOp(const amrex::LPInfo& a_info, int a_ncomp) const;
+
+  // The operator for applies (fluxes, Laplacians). An operator solving all
+  // its components at once uses its solve operator: an apply sets every
+  // coefficient it reads and uses only the first multigrid level, which both
+  // operators share; a second operator would hold the face coefficients
+  // twice. With EB the 1-component operator keeps its own, as the EB
+  // Dirichlet data it may be given (temperature) persist in an operator.
+  ScalOp& applyOp()
+  {
+    return m_scal_apply_op ? *m_scal_apply_op : *m_scal_solve_op;
+  }
 
   int m_ncomp = 1;
 
@@ -279,14 +288,15 @@ private:
   PeleLM* m_pelelm;
 
 #ifdef AMREX_USE_EB
-  // Apply operator
-  std::unique_ptr<amrex::MLEBTensorOp> m_apply_op;
-  std::unique_ptr<amrex::MLEBTensorOp> m_solve_op;
+  using TensorOp = amrex::MLEBTensorOp;
 #else
-  // Apply operator
-  std::unique_ptr<amrex::MLTensorOp> m_apply_op;
-  std::unique_ptr<amrex::MLTensorOp> m_solve_op;
+  using TensorOp = amrex::MLTensorOp;
 #endif
+  // Solve operator, also used for the applies (divTau, velocity gradients).
+  // As computeGradientTensor resets its scalars, shear viscosity and level
+  // BCs, and getDiffusivity with LES can call it (the turbulent viscosity at
+  // t = 0), the solve and divTau set the scalars after their coefficient loop
+  std::unique_ptr<TensorOp> m_solve_op;
 
   // Options to control MLMG behavior
   int m_mg_verbose = 0;

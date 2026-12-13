@@ -121,67 +121,39 @@ DiffusionOp::DiffusionOp(PeleLM* a_pelelm, const int ncomp)
   amrex::LPInfo info_apply;
   info_apply.setMaxCoarseningLevel(0);
 
+  m_scal_solve_op = makeOp(info_solve, m_ncomp_solve);
+  // An operator solving all its components at once applies with its solve
+  // operator (see applyOp)
 #ifdef AMREX_USE_EB
-  // Get vector of EB Factory
+  const bool own_apply_op = m_ncomp == 1 || m_ncomp_solve != m_ncomp;
+#else
+  const bool own_apply_op = m_ncomp_solve != m_ncomp;
+#endif
+  if (own_apply_op) {
+    m_scal_apply_op = makeOp(info_apply, m_ncomp);
+  }
+}
+
+std::unique_ptr<DiffusionOp::ScalOp>
+DiffusionOp::makeOp(const amrex::LPInfo& a_info, const int a_ncomp) const
+{
+  const int finest_level = m_pelelm->finestLevel();
+#ifdef AMREX_USE_EB
   amrex::Vector<amrex::EBFArrayBoxFactory const*> ebfactVec;
-  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
+  for (int lev = 0; lev <= finest_level; ++lev) {
     ebfactVec.push_back(&(m_pelelm->EBFactory(lev)));
   }
-#endif
-
-  // Scalar apply op.
-#ifdef AMREX_USE_EB
-  m_scal_apply_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, m_ncomp);
+  auto op = std::make_unique<ScalOp>(
+    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
+    m_pelelm->DistributionMap(0, finest_level), a_info, ebfactVec, a_ncomp);
 #else
-  const amrex::Vector<amrex::FabFactory<amrex::FArrayBox> const*>&
-    empty_factory = {};
-  m_scal_apply_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, m_ncomp);
+  auto op = std::make_unique<ScalOp>(
+    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
+    m_pelelm->DistributionMap(0, finest_level), a_info,
+    amrex::Vector<amrex::FabFactory<amrex::FArrayBox> const*>{}, a_ncomp);
 #endif
-  m_scal_apply_op->setMaxOrder(m_mg_maxorder);
-
-  // Scalar solve op.
-#ifdef AMREX_USE_EB
-  m_scal_solve_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_solve,
-    ebfactVec, m_ncomp_solve);
-#else
-  m_scal_solve_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_solve,
-    empty_factory, m_ncomp_solve);
-#endif
-  m_scal_solve_op->setMaxOrder(m_mg_maxorder);
-
-  // Gradient op. : scalar/coefficient already preset
-#ifdef AMREX_USE_EB
-  m_gradient_op = std::make_unique<amrex::MLEBABecLap>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    ebfactVec, m_ncomp);
-#else
-  m_gradient_op = std::make_unique<amrex::MLABecLaplacian>(
-    m_pelelm->Geom(0, m_pelelm->finestLevel()),
-    m_pelelm->boxArray(0, m_pelelm->finestLevel()),
-    m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_apply,
-    empty_factory, m_ncomp);
-#endif
-  m_gradient_op->setMaxOrder(m_mg_maxorder);
-  m_gradient_op->setScalars(0.0, 1.0);
-  for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
-    m_gradient_op->setBCoeffs(lev, -1.0);
-  }
+  op->setMaxOrder(m_mg_maxorder);
+  return op;
 }
 
 void
@@ -320,7 +292,13 @@ DiffusionOp::diffuse_scalar(
     amrex::Vector<amrex::MultiFab> component;
     amrex::Vector<amrex::MultiFab> rhs;
     amrex::Vector<amrex::MultiFab> boundary;
-    // Face diffusivities of all levels (the composite hypre solve needs them)
+    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
+    // solves (alpha = 0, e.g. the plasma electric field, which can be
+    // singular and have beta < 0) stay with MLMG
+    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
+    // Face diffusivities of all levels: the composite hypre solve reads them
+    // after the level loop; otherwise each level's are freed once the
+    // operator has copied them (setBCoeffs)
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> bcoeff_lev(
       finest_level + 1);
 
@@ -373,6 +351,9 @@ DiffusionOp::diffuse_scalar(
 #else
         m_scal_solve_op->setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
 #endif
+        if (!use_composite) {
+          bcoeff_lev[lev] = {};
+        }
       } else {
         m_scal_solve_op->setBCoeffs(lev, 1.0);
       }
@@ -476,12 +457,6 @@ DiffusionOp::diffuse_scalar(
 
     mlmg.setPreSmooth(m_num_pre_smooth);
     mlmg.setPostSmooth(m_num_post_smooth);
-
-    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
-    // solves (alpha = 0, e.g. the plasma electric field, which can be
-    // singular and have beta < 0) stay with MLMG
-    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
-    amrex::ignore_unused(use_composite); // EB builds without hypre
 
     // Solve
 #ifdef AMREX_USE_HYPRE
@@ -739,7 +714,12 @@ DiffusionOp::diffuse_scalar(
     amrex::Vector<amrex::MultiFab> component;
     amrex::Vector<amrex::MultiFab> rhs;
     amrex::Vector<amrex::MultiFab> boundary;
-    // Face diffusivities of all levels (the composite hypre solve needs them)
+    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
+    // solves stay with MLMG (see the other overload)
+    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
+    // Face diffusivities of all levels: the composite hypre solve reads them
+    // after the level loop; otherwise each level's are freed once the
+    // operator has copied them (setBCoeffs)
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> bcoeff_lev(
       finest_level + 1);
 
@@ -769,6 +749,9 @@ DiffusionOp::diffuse_scalar(
         m_scal_solve_op->setBCoeffs(
           lev, GetArrOfConstPtrs(bcoeff_lev[lev]),
           amrex::MLMG::Location::FaceCentroid);
+        if (!use_composite) {
+          bcoeff_lev[lev] = {};
+        }
       } else {
         m_scal_solve_op->setBCoeffs(lev, 1.0);
       }
@@ -860,11 +843,6 @@ DiffusionOp::diffuse_scalar(
 
     mlmg.setPreSmooth(m_num_pre_smooth);
     mlmg.setPostSmooth(m_num_post_smooth);
-
-    // The composite solve is for the diffusion (Helmholtz) solves; Poisson
-    // solves stay with MLMG (see the other overload)
-    const bool use_composite = m_use_mlhypre && (isPoissonSolve == 0);
-    amrex::ignore_unused(use_composite); // EB builds without hypre
 
     // Solve
 #ifdef AMREX_USE_HYPRE
@@ -1129,7 +1107,7 @@ DiffusionOp::computeDiffLap(
   // Set scalars \alpha & \beta
   amrex::Real alpha = 0.0;
   amrex::Real beta = -1.0;
-  m_scal_apply_op->setScalars(alpha, beta);
+  applyOp().setScalars(alpha, beta);
 
   for (int comp = 0; comp < ncomp; comp += m_ncomp) {
 
@@ -1138,7 +1116,7 @@ DiffusionOp::computeDiffLap(
     amrex::Vector<amrex::MultiFab> component;
 
     // Allow for component specific LinOp BC
-    m_scal_apply_op->setDomainBC(
+    applyOp().setDomainBC(
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::low, a_bcrec[comp]),
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::high, a_bcrec[comp]));
 
@@ -1174,15 +1152,15 @@ DiffusionOp::computeDiffLap(
       }
 
 #ifdef AMREX_USE_EB
-      m_scal_apply_op->setBCoeffs(
+      applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
 #else
-      m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
+      applyOp().setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
 #endif
-      m_scal_apply_op->setLevelBC(lev, &component[lev]);
+      applyOp().setLevelBC(lev, &component[lev]);
     }
 
-    amrex::MLMG mlmg(*m_scal_apply_op);
+    amrex::MLMG mlmg(applyOp());
     mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
 
     // Under mesh mapping the applied operator produces J . (physical laps).
@@ -1267,7 +1245,7 @@ DiffusionOp::computeDiffFluxes(
   // Set scalars \alpha & \beta
   constexpr amrex::Real alpha = 0.0;
   constexpr amrex::Real beta = -1.0;
-  m_scal_apply_op->setScalars(alpha, beta);
+  applyOp().setScalars(alpha, beta);
 
   // Get fluxes on a m_ncomp component(s) basis
   for (int comp = 0; comp < ncomp; comp += m_ncomp) {
@@ -1276,11 +1254,10 @@ DiffusionOp::computeDiffFluxes(
     amrex::Vector<amrex::Array<amrex::MultiFab*, AMREX_SPACEDIM>> fluxes(
       finest_level + 1);
     amrex::Vector<amrex::MultiFab> component;
-    amrex::Vector<amrex::MultiFab> laps;
     amrex::Vector<amrex::MultiFab> boundary;
 
     // Allow for component specific LinOp BC
-    m_scal_apply_op->setDomainBC(
+    applyOp().setDomainBC(
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::low, a_bcrec[comp]),
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::high, a_bcrec[comp]));
 
@@ -1325,20 +1302,21 @@ DiffusionOp::computeDiffFluxes(
         }
         amrex::Gpu::streamSynchronize();
       }
-      laps.emplace_back(
-        a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
-        amrex::MFInfo(), a_phi[lev]->Factory());
 #ifdef AMREX_USE_EB
-      m_scal_apply_op->setBCoeffs(
+      applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
 #else
-      m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
+      applyOp().setBCoeffs(lev, GetArrOfConstPtrs(bcoeff_ec));
 #endif
-      m_scal_apply_op->setLevelBC(lev, &boundary[lev]);
+      applyOp().setLevelBC(lev, &boundary[lev]);
     }
 
-    amrex::MLMG mlmg(*m_scal_apply_op);
-    mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
+    amrex::MLMG mlmg(applyOp());
+    // The fluxes need the operator prepared (coefficients) and, on the fine
+    // levels, the coarse/fine boundary values of phi; getFluxes fills the
+    // other ghost cells itself. No apply: its result would be thrown away
+    applyOp().prepareForSolve();
+    mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
 #ifdef AMREX_USE_EB
     mlmg.getFluxes(
       fluxes, GetVecOfPtrs(component), amrex::MLMG::Location::FaceCentroid);
@@ -1432,7 +1410,7 @@ DiffusionOp::computeDiffFluxes(
   // Set scalars \alpha & \beta
   constexpr amrex::Real alpha = 0.0;
   constexpr amrex::Real beta = -1.0;
-  m_scal_apply_op->setScalars(alpha, beta);
+  applyOp().setScalars(alpha, beta);
 
   // Get fluxes on a m_ncomp component(s) basis
   for (int comp = 0; comp < ncomp; comp += m_ncomp) {
@@ -1443,11 +1421,10 @@ DiffusionOp::computeDiffFluxes(
       fluxes(finest_level + 1);
     amrex::Vector<std::unique_ptr<amrex::MultiFab>> ebfluxes;
     amrex::Vector<amrex::MultiFab> component;
-    amrex::Vector<amrex::MultiFab> laps;
     amrex::Vector<amrex::MultiFab> boundary;
 
     // Allow for component specific LinOp BC
-    m_scal_apply_op->setDomainBC(
+    applyOp().setDomainBC(
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::low, a_bcrec[comp]),
       m_pelelm->getDiffusionLinOpBC(amrex::Orientation::high, a_bcrec[comp]));
 
@@ -1474,17 +1451,18 @@ DiffusionOp::computeDiffFluxes(
         m_pelelm->getDiffusivity(
           lev, bcoeff_comp + comp, m_ncomp, doZeroVisc, subBCRec,
           *a_bcoeff[lev], addTurbContrib);
-      laps.emplace_back(
-        a_phi[lev]->boxArray(), a_phi[lev]->DistributionMap(), m_ncomp, 1,
-        amrex::MFInfo(), a_phi[lev]->Factory());
-      m_scal_apply_op->setBCoeffs(
+      applyOp().setBCoeffs(
         lev, GetArrOfConstPtrs(bcoeff_ec), amrex::MLMG::Location::FaceCentroid);
-      m_scal_apply_op->setLevelBC(lev, &boundary[lev]);
-      m_scal_apply_op->setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
+      applyOp().setLevelBC(lev, &boundary[lev]);
+      applyOp().setEBDirichlet(lev, *a_EBvalue[lev], *a_EBbcoeff[lev]);
     }
 
-    amrex::MLMG mlmg(*m_scal_apply_op);
-    mlmg.apply(GetVecOfPtrs(laps), GetVecOfPtrs(component));
+    amrex::MLMG mlmg(applyOp());
+    // The fluxes need the operator prepared (coefficients) and, on the fine
+    // levels, the coarse/fine boundary values of phi; getFluxes fills the
+    // other ghost cells itself. No apply: its result would be thrown away
+    applyOp().prepareForSolve();
+    mlmg.prepareForFluxes(GetVecOfConstPtrs(component));
     mlmg.getFluxes(
       GetVecOfArrOfPtrs(fluxes), GetVecOfPtrs(component),
       amrex::MLMG::Location::FaceCentroid);
@@ -1512,6 +1490,14 @@ DiffusionOp::computeGradient(
 
   // Do I need the Laplacian out ?
   const int need_laplacian = (a_laps.empty()) ? 0 : 1;
+  // Built on first use: most DiffusionOps never compute a gradient. One
+  // component whatever m_ncomp (phi has one)
+  if (!m_gradient_op) {
+    amrex::LPInfo info_apply;
+    info_apply.setMaxCoarseningLevel(0);
+    m_gradient_op = makeOp(info_apply, 1);
+    m_gradient_op->setScalars(0.0, 1.0);
+  }
   // Force updating the operator
   for (int lev = 0; lev <= m_pelelm->finestLevel(); ++lev) {
     m_gradient_op->setBCoeffs(lev, -1.0);
@@ -1723,23 +1709,10 @@ DiffusionTensorOp::DiffusionTensorOp(PeleLM* a_pelelm) : m_pelelm(a_pelelm)
     m_pelelm->getDiffusionTensorOpBC(amrex::Orientation::low, bcRecVel),
     m_pelelm->getDiffusionTensorOpBC(amrex::Orientation::high, bcRecVel));
 
-  // Apply LPInfo (no coarsening)
-  amrex::LPInfo info_apply;
-  info_apply.setMaxCoarseningLevel(0);
-
-#ifdef AMREX_USE_EB
-  m_apply_op = std::make_unique<amrex::MLEBTensorOp>(
-    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
-    m_pelelm->DistributionMap(0, finest_level), info_apply, ebfactVec);
-#else
-  m_apply_op = std::make_unique<amrex::MLTensorOp>(
-    m_pelelm->Geom(0, finest_level), m_pelelm->boxArray(0, finest_level),
-    m_pelelm->DistributionMap(0, finest_level), info_apply);
-#endif
-  m_apply_op->setMaxOrder(m_mg_maxorder);
-  m_apply_op->setDomainBC(
-    m_pelelm->getDiffusionTensorOpBC(amrex::Orientation::low, bcRecVel),
-    m_pelelm->getDiffusionTensorOpBC(amrex::Orientation::high, bcRecVel));
+  // The solve operator also serves for the applies (divTau, velocity
+  // gradients): an apply sets every coefficient it reads and uses only the
+  // first multigrid level, so a separate apply operator would only hold its
+  // face coefficients a second time
 }
 
 void
@@ -1769,14 +1742,13 @@ DiffusionTensorOp::computeGradientTensor(
   }
 
   // Set up some parameters
-  m_apply_op->setMaxOrder(m_mg_maxorder);
-  m_apply_op->setScalars(0.0, 1.0);
+  m_solve_op->setScalars(0.0, 1.0);
   for (int lev = 0; lev <= finest_level; ++lev) {
-    m_apply_op->setShearViscosity(lev, 0.0);
+    m_solve_op->setShearViscosity(lev, 0.0);
 #ifdef AMREX_USE_EB
-    m_apply_op->setEBShearViscosity(lev, 0.0);
+    m_solve_op->setEBShearViscosity(lev, 0.0);
 #endif
-    m_apply_op->setLevelBC(lev, &vel[lev]);
+    m_solve_op->setLevelBC(lev, &vel[lev]);
   }
 
   // Dummy variable for applying MLMG operator
@@ -1788,12 +1760,12 @@ DiffusionTensorOp::computeGradientTensor(
   }
 
   // Create MLMG object and apply to setup BCs, etc
-  amrex::MLMG mlmg(*m_apply_op);
+  amrex::MLMG mlmg(*m_solve_op);
   mlmg.apply(GetVecOfPtrs(divtau), GetVecOfPtrs(vel));
 
   // Compute the velocity gradient on faces
   for (int lev = 0; lev <= finest_level; ++lev) {
-    m_apply_op->compVelGrad(
+    m_solve_op->compVelGrad(
       lev, a_velgrad[lev], vel[lev], amrex::MLLinOp::Location::FaceCentroid);
   }
 }
@@ -1833,31 +1805,32 @@ DiffusionTensorOp::compute_divtau(
     divtau_tmp[lev].setVal(0.0);
   }
 
-  m_apply_op->setScalars(0.0, -scale);
   for (int lev = 0; lev <= finest_level; ++lev) {
     if (have_density != 0) { // alpha being zero, not sure that this does
                              // anything.
-      m_apply_op->setACoeffs(lev, *a_density[lev]);
+      m_solve_op->setACoeffs(lev, *a_density[lev]);
     }
     constexpr int doZeroVisc = 0;
     constexpr int addTurbContrib = 1;
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> beta_ec =
       m_pelelm->getDiffusivity(
         lev, 0, 1, doZeroVisc, {a_bcrec}, *a_beta[lev], addTurbContrib);
-    m_apply_op->setShearViscosity(
+    m_solve_op->setShearViscosity(
       lev, GetArrOfConstPtrs(beta_ec), amrex::MLMG::Location::FaceCentroid);
     if (m_pelelm->m_useEBinflow != 0) {
-      m_apply_op->setEBShearViscosityWithInflow(
+      m_solve_op->setEBShearViscosityWithInflow(
         lev, *a_beta[lev],
         *(m_pelelm->getEBState(
           lev, VELX, AMREX_SPACEDIM, m_pelelm->AmrOldTime)));
     } else {
-      m_apply_op->setEBShearViscosity(lev, *a_beta[lev]);
+      m_solve_op->setEBShearViscosity(lev, *a_beta[lev]);
     }
-    m_apply_op->setLevelBC(lev, &vel[lev]);
+    m_solve_op->setLevelBC(lev, &vel[lev]);
   }
 
-  amrex::MLMG mlmg(*m_apply_op);
+  // Scalars after the coefficients (see m_solve_op)
+  m_solve_op->setScalars(0.0, -scale);
+  amrex::MLMG mlmg(*m_solve_op);
   mlmg.apply(GetVecOfPtrs(divtau_tmp), GetVecOfPtrs(vel));
 
   // Flux redistribute explicit diffusion fluxes into outgoing a_divtau
@@ -1867,11 +1840,10 @@ DiffusionTensorOp::compute_divtau(
   }
 
 #else
-  m_apply_op->setScalars(0.0, -scale);
   for (int lev = 0; lev <= finest_level; ++lev) {
     if (have_density != 0) { // alpha being zero, not sure that this does
                              // anything.
-      m_apply_op->setACoeffs(lev, *a_density[lev]);
+      m_solve_op->setACoeffs(lev, *a_density[lev]);
     }
     constexpr int doZeroVisc = 0;
     constexpr int addTurbContrib = 1;
@@ -1898,18 +1870,20 @@ DiffusionTensorOp::compute_divtau(
 #if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS) && !defined(AMREX_USE_EB)
       // The scaled face viscosity handles the normal-derivative part; the
       // transpose and bulk (cross) terms need the per-direction factors.
-      // (m_apply_op is an MLEBTensorOp with EB, which has no mapping API;
+      // (the operator is an MLEBTensorOp with EB, which has no mapping API;
       // mesh mapping is rejected at runtime with EB anyway.)
-      m_apply_op->setMappingFactors(
+      m_solve_op->setMappingFactors(
         lev, {AMREX_D_DECL(
                &mm->fac_fc(lev, 0), &mm->fac_fc(lev, 1), &mm->fac_fc(lev, 2))});
 #endif
     }
-    m_apply_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
-    m_apply_op->setLevelBC(lev, &vel[lev]);
+    m_solve_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
+    m_solve_op->setLevelBC(lev, &vel[lev]);
   }
 
-  amrex::MLMG mlmg(*m_apply_op);
+  // Scalars after the coefficients (see m_solve_op)
+  m_solve_op->setScalars(0.0, -scale);
+  amrex::MLMG mlmg(*m_solve_op);
   mlmg.apply(a_divtau, GetVecOfPtrs(vel));
 #endif
 
@@ -1978,7 +1952,6 @@ DiffusionTensorOp::diffuse_velocity(
     }
   }
 
-  m_solve_op->setScalars(1.0, a_dt);
   for (int lev = 0; lev <= finest_level; ++lev) {
     if (mesh_mapping) {
       m_solve_op->setACoeffs(lev, a_coeff_scaled[lev]);
@@ -2072,6 +2045,8 @@ DiffusionTensorOp::diffuse_velocity(
     }
   }
 
+  // Scalars after the coefficients (see m_solve_op)
+  m_solve_op->setScalars(1.0, a_dt);
   amrex::MLMG mlmg(*m_solve_op);
 
   if (m_mg_verbose > 0) {
@@ -2387,41 +2362,41 @@ DiffusionTensorOp::diffuse_velocity_composite(
     amrex::EB_set_covered(*a_vel[lev], 0.0);
 #endif
   }
-  m_apply_op->setScalars(0.0, -1.0); // apply: +div(tau)
+  m_solve_op->setScalars(0.0, -1.0); // apply: +div(tau)
   m_scal_apply_op->setScalars(0.0, -1.0);
   for (int lev = 0; lev < nlev; ++lev) {
-    m_apply_op->setACoeffs(lev, acoef[lev]);
+    m_solve_op->setACoeffs(lev, acoef[lev]);
     m_scal_apply_op->setACoeffs(lev, acoef[lev]);
     // The tensor operator takes the plain viscosity (the 4/3 is only in
     // the scalar part's own-direction coefficient)
     auto const& beta_ec = beta_lev[lev];
 #ifdef AMREX_USE_EB
-    m_apply_op->setShearViscosity(
+    m_solve_op->setShearViscosity(
       lev, GetArrOfConstPtrs(beta_ec), amrex::MLMG::Location::FaceCentroid);
     m_scal_apply_op->setBCoeffs(
       lev, GetArrOfConstPtrs(bface[lev]), amrex::MLMG::Location::FaceCentroid);
     if (m_pelelm->m_useEBinflow != 0) {
       auto const& ebvel = *(
         m_pelelm->getEBState(lev, VELX, AMREX_SPACEDIM, m_pelelm->AmrOldTime));
-      m_apply_op->setEBShearViscosityWithInflow(lev, *a_beta[lev], ebvel);
+      m_solve_op->setEBShearViscosityWithInflow(lev, *a_beta[lev], ebvel);
       m_scal_apply_op->setEBDirichlet(lev, ebvel, *a_beta[lev]);
     } else {
-      m_apply_op->setEBShearViscosity(lev, *a_beta[lev]);
+      m_solve_op->setEBShearViscosity(lev, *a_beta[lev]);
       m_scal_apply_op->setEBHomogDirichlet(lev, *a_beta[lev]);
     }
 #else
-    m_apply_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
+    m_solve_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
     m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bface[lev]));
 #if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS)
     if (mesh_mapping) {
-      m_apply_op->setMappingFactors(
+      m_solve_op->setMappingFactors(
         lev, {AMREX_D_DECL(
                &mm->fac_fc(lev, 0), &mm->fac_fc(lev, 1), &mm->fac_fc(lev, 2))});
     }
 #endif
 #endif
   }
-  amrex::MLMG mlmg_tensor(*m_apply_op);
+  amrex::MLMG mlmg_tensor(*m_solve_op);
   amrex::MLMG mlmg_scal(*m_scal_apply_op);
 
   // The composite solvers: one setup per component per call (the matrix
@@ -2489,7 +2464,7 @@ DiffusionTensorOp::diffuse_velocity_composite(
         vel_k[lev], 0, AMREX_SPACEDIM, vel_k[lev].nGrow(), 0.0);
 #endif
       // setLevelBC copies the boundary values at the call: after the fill
-      m_apply_op->setLevelBC(lev, &vel_k[lev]);
+      m_solve_op->setLevelBC(lev, &vel_k[lev]);
       m_scal_apply_op->setLevelBC(lev, &vel_k[lev]);
       // The applies leave the coarse cells under a finer level (and the
       // covered cells) alone: clear them first
