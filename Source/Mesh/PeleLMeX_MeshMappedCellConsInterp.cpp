@@ -1,8 +1,6 @@
 #include <PeleLMeX_MeshMappedCellConsInterp.H>
 
 #include <AMReX_MultiFab.H>
-#include <AMReX_MFIter.H>
-#include <AMReX_ParallelDescriptor.H>
 
 #include <cmath>
 

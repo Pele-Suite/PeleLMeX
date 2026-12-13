@@ -1,4 +1,5 @@
 #include <PeleLMeX.H>
+#include <turbinflow.H>
 #include <memory>
 
 #ifdef PELE_USE_SPRAY
@@ -14,7 +15,10 @@ pele::physics::PeleParams<
   pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type>>
   PeleLM::eos_parms;
 
-PeleLM::PeleLM() = default;
+PeleLM::PeleLM()
+  : turb_inflow(std::make_unique<pele::physics::turbinflow::TurbInflow>())
+{
+}
 
 PeleLM::~PeleLM()
 {

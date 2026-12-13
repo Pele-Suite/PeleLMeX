@@ -1,6 +1,7 @@
 #include <PeleLMeX.H>
-#include <PeleLMeX_Utils.H>
+#ifdef AMREX_MEM_PROFILING
 #include <AMReX_MemProfiler.H>
+#endif
 #include <memory>
 #include <algorithm>
 
