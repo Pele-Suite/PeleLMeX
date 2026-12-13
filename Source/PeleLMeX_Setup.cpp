@@ -23,23 +23,25 @@
 #include "SootModel.H"
 #endif
 
-static amrex::Box
+namespace {
+amrex::Box
 the_same_box(const amrex::Box& b)
 {
   return b;
 }
 #ifdef PELE_USE_PLASMA
-static amrex::Box
+amrex::Box
 grow_box_by_one(const amrex::Box& b)
 {
   return amrex::grow(b, 1);
 }
 #endif
-static amrex::Box
+amrex::Box
 grow_box_by_two(const amrex::Box& b)
 {
   return amrex::grow(b, 2);
 }
+} // namespace
 
 void
 PeleLM::Setup()

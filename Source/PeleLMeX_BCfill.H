@@ -8,8 +8,6 @@
 #include <AMReX_Geometry.H>
 #include <AMReX_REAL.H>
 
-using namespace amrex::literals;
-
 // Compute the boundary-face coordinate array x[] that gets passed to
 // the user's bcnormal.  The boundary-direction component (d == idir)
 // is taken at the actual physical face; the tangential components
@@ -897,13 +895,14 @@ struct umacFill
     // Abort if this function is expected to fill an ext_dir BC.
     for (int n = bcomp; n < bcomp + numcomp; ++n) {
       const amrex::BCRec& bc = bcr[n];
-      if (AMREX_D_TERM(
-            bc.lo(0) == amrex::BCType::ext_dir ||
-              bc.hi(0) == amrex::BCType::ext_dir,
-            || bc.lo(1) == amrex::BCType::ext_dir ||
-              bc.hi(1) == amrex::BCType::ext_dir,
-            || bc.lo(2) == amrex::BCType::ext_dir ||
-              bc.hi(2) == amrex::BCType::ext_dir)) {
+      if (
+        AMREX_D_TERM(
+          bc.lo(0) == amrex::BCType::ext_dir ||
+            bc.hi(0) == amrex::BCType::ext_dir,
+          || bc.lo(1) == amrex::BCType::ext_dir ||
+            bc.hi(1) == amrex::BCType::ext_dir,
+          || bc.lo(2) == amrex::BCType::ext_dir ||
+            bc.hi(2) == amrex::BCType::ext_dir)) {
         amrex::Abort("PeleLM::umacFill: umac should not have BCType::ext_dir");
       }
     }

@@ -67,13 +67,6 @@ PeleLMDeriveRec::PeleLMDeriveRec(
 {
 }
 
-PeleLMDeriveRec::~PeleLMDeriveRec()
-{
-  func = nullptr;
-  mapper = nullptr;
-  bx_map = nullptr;
-}
-
 const std::string&
 PeleLMDeriveRec::name() const noexcept
 {

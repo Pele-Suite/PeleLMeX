@@ -839,6 +839,29 @@ getHGivenT(
   }
 }
 
+// Heat release rate -sum_n h_n(T) . omega_n (MKS) in one cell
+AMREX_GPU_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+getHeatReleaseGivenT(
+  const amrex::Real T,
+  amrex::Array4<const amrex::Real> const& I_R,
+  const int i,
+  const int j,
+  const int k,
+  pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type> const*
+    eosparm) noexcept
+{
+  auto eos = pele::physics::PhysicsType::eos(eosparm);
+  amrex::Real hi_spec_cgs[NUM_SPECIES] = {0.0};
+  eos.T2Hi(T, hi_spec_cgs);
+  amrex::Real hrr = 0.0;
+  for (int n = 0; n < NUM_SPECIES; ++n) {
+    hrr -= c2m::H(hi_spec_cgs[n]) * I_R(i, j, k, n);
+  }
+  return hrr;
+}
+
 AMREX_GPU_DEVICE
 AMREX_FORCE_INLINE
 void

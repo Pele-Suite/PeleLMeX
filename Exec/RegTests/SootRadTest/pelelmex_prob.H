@@ -14,8 +14,6 @@
 #include <PelePhysics.H>
 #include "SootModel.H"
 
-using namespace amrex::literals;
-
 struct MyProbParm : public ProbParmDefault
 {
   amrex::GpuArray<amrex::Real, NUM_SOOT_MOMENTS + 1> soot_vals;
@@ -50,7 +48,8 @@ struct MyProblemSpecificFunctions : public DefaultProblemSpecificFunctions
     state(i, j, k, TEMP) = pmf_vals[1];
     amrex::Real norm = 0.;
     for (int n = 0; n < NUM_SPECIES; n++) {
-      massfrac[n] = amrex::Clamp(pmf_vals[3 + n], 0.0_rt, 1.0_rt);
+      massfrac[n] =
+        amrex::Clamp(pmf_vals[3 + n], amrex::Real(0.0), amrex::Real(1.0));
       norm += massfrac[n];
     }
     for (int n = 0; n < NUM_SPECIES; ++n) {
