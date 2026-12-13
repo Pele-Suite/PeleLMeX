@@ -1054,6 +1054,7 @@ PeleLM::readParameters()
   pp.query("user_defined_ext_sources", m_user_defined_ext_sources);
   pp.query("plot_extSource", m_plot_extSource);
   pp.query("add_variance_sources", m_add_variance_sources);
+  pp.query("ext_rho_implicit", m_ext_rho_implicit);
 }
 
 // After the EOS is initialized: a manifold model only has variance sources
