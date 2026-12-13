@@ -554,13 +554,12 @@ PeleLM::readParameters()
     m_spark_temp.resize(m_n_sparks);
     m_spark_radius.resize(m_n_sparks);
     m_spark_width_cells.resize(m_n_sparks);
-    m_spark_volume.resize(m_n_sparks, -1.0);
     m_spark_energy.resize(m_n_sparks, -1.0);
     m_spark_width.resize(m_n_sparks);
     m_spark_ramp_time.resize(m_n_sparks);
     m_spark_ramp_steps.resize(m_n_sparks);
     m_spark_tau.resize(m_n_sparks, -1.0);
-    m_spark_shift.resize(m_n_sparks, 0.0);
+    m_spark_t0.resize(m_n_sparks);
     m_spark_deposited.resize(m_n_sparks, 0.0);
     m_spark_dh.resize(m_n_sparks, -1.0);
     m_spark_last_power.resize(m_n_sparks, 0.0);
@@ -575,6 +574,7 @@ PeleLM::readParameters()
       std::string spark_prefix = "peleLM." + m_spark[n];
       amrex::ParmParse pps(spark_prefix);
       pps.get("time", m_spark_time[n]);
+      m_spark_t0[n] = m_spark_time[n];
       pps.get("duration", m_spark_duration[n]);
       m_spark_location[n].resize(AMREX_SPACEDIM);
       pps.getarr("location", m_spark_location[n], 0, AMREX_SPACEDIM);

@@ -9,11 +9,10 @@ off the order is 1).
 """
 
 import os
-import re
 import unittest
 
 import numpy as np
-import pandas as pd
+from odeqty_common import inp_param, int_H, read_last_dataset
 
 INP = "composition-test-2d.inp"
 # Coarsest first; this script runs in the finest run's directory
@@ -21,36 +20,17 @@ RUNS = ["composition-test-2d", "composition-order-2d-dt2", "composition-order-2d
 EXPECTED, TOL = 2.0, 0.3
 
 
-def inp_param(key, default=None):
-    """Value of `key = value` in the input file (default if absent)"""
-    with open(INP) as f:
-        m = re.search(r"^\s*" + re.escape(key) + r"\s*=\s*([\d\.eE+-]+)", f.read(), re.M)
-    if m is None and default is None:
-        raise KeyError(key)
-    return float(m.group(1)) if m else default
-
-
 def final_error(run_dir):
     """|rhoY_CO2 - exact| at the run's final time, from its temporals"""
-    path = os.path.join(run_dir, "temporals", "tempExtremas")
-    with open(path) as f:
-        header = f.readline().rstrip("\n")
-        last = 0
-        for n, line in enumerate(f, start=1):
-            if line.rstrip("\n") == header:
-                last = n
-    data = pd.read_csv(path, skiprows=last, usecols=["time", "max_rho.Y(CO2)"])
+    data = read_last_dataset(
+        os.path.join(run_dir, "temporals", "tempExtremas"),
+        usecols=["time", "max_rho.Y(CO2)"],
+    )
     t = data["time"].to_numpy(dtype=float)
     c = data["max_rho.Y(CO2)"].to_numpy(dtype=float)
-    ts, k = inp_param("prob.extRhoYCO2_ts"), inp_param("prob.extRhoYCO2")
-    w = inp_param("prob.extRhoYCO2_ramp", 0.0)
-    tau = max(t[-1] - ts, 0.0)
-    if w > 0:
-        s = min(tau / w, 1.0)
-        int_h = w * (s**3 - 0.5 * s**4) + max(tau - w, 0.0)
-    else:
-        int_h = tau
-    return t[-1], abs(c[-1] - c[0] * np.exp(k * int_h))
+    ts, k = inp_param(INP, "prob.extRhoYCO2_ts"), inp_param(INP, "prob.extRhoYCO2")
+    w = inp_param(INP, "prob.extRhoYCO2_ramp", 0.0)
+    return t[-1], abs(c[-1] - c[0] * np.exp(k * int_H(t[-1], ts, w)))
 
 
 class TimeOrderTestCase(unittest.TestCase):

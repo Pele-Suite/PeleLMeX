@@ -20,13 +20,6 @@ import pandas as pd
 ENERGY = 1.0  # peleLM.s1.energy of the energy tests [J/m]
 VOLUME = 0.01 * 0.01  # the cell (composition-test-2d.inp), inside the spark
 RTOL = 1e-8  # the temporals carry 12 significant digits
-TESTS = {
-    "spark-energy-2d": "energy",
-    "spark-energy-nosdc-2d": "energy",
-    "spark-energy-t0-2d": "energy",
-    "spark-temp-2d": "temp",
-    "spark-temp-sharp-2d": "temp",
-}
 SPARK_TEMP = 1000.0  # peleLM.s1.temp of spark-temp-2d [K]
 ESTIMATE_RTOL = 0.2  # the compression heating estimate against the overshoot
 
@@ -66,7 +59,7 @@ def log_value(log, pattern, what):
 class SparkEnergyTestCase(unittest.TestCase):
     def test_energy(self):
         name = os.path.basename(os.path.abspath("."))
-        self.assertIn(name, TESTS, "not a spark test directory")
+        self.assertTrue(name.startswith("spark-"), "not a spark test directory")
         with open(name + ".log") as f:
             log = f.read()
         d = extremas()
@@ -74,7 +67,7 @@ class SparkEnergyTestCase(unittest.TestCase):
         reported = log_value(log, "s1 deposited energy:", "the deposited energy")
         print(f"{name}: internal energy added {added:.12g}, reported {reported:.12g}")
         warned = "closed chamber: the pressure rise" in log
-        if TESTS[name] == "energy":
+        if name.startswith("spark-energy"):
             self.assertAlmostEqual(added / ENERGY, 1.0, delta=RTOL)
             self.assertAlmostEqual(reported / ENERGY, 1.0, delta=RTOL)
             self.assertFalse(warned, "compression warning for an energy input")

@@ -290,26 +290,18 @@ PeleLMeX algorithm
     peleLM.spark1.time = 1e-2              # [OPT] Time when spark starts [s]: the middle of the switch-on ramp (the power ramps up linearly from 1 ramp half-width earlier; a spark whose ramp would start before the current time, e.g. time = 0, is delayed so it starts then)
     peleLM.spark1.ramp_steps = 1.0         # [OPT, DEF=1] Half-width of the linear power ramps in steps (dt is shortened to land a step on each end of the ramps, so the trapezoidal source with ext_sources_SDC is exact; without it the exact step-average power is used), frozen from the step size just before the ramp; 0 switches sharply
     peleLM.spark1.ramp_time = 1e-5         # [OPT] Fixed ramp half-width [s]; overrides ramp_steps
-    # energy deposits a fixed volumetric power in a fixed region. The gas at
-    # the centre stays in it while heated gas expands out, so it ends up far
-    # hotter than the mean: without conduction about T0 exp(e / (rho0 cp T0))
-    # for an energy density e and an ideal gas of constant cp. temp instead
-    # heats at a fixed rate per unit mass (the power density follows the
-    # local density), so the gas left in the kernel reaches temp however much
-    # has expanded out, less what conduction removes and plus any heat
-    # release; the energy this takes is not known beforehand and is reported
-    # when the spark ends (spark_verbose > 0). The smoothed edge needs to be
-    # resolved: a warning is printed when it spans more than half the radius
-    # (refine the spark region, or lower width_cells or width). In a closed
-    # chamber the spark also raises the thermodynamic pressure, and the
-    # compression heats the gas beyond temp, by about (gamma - 1) V_kernel / V
-    # of the requested rise (more for kernel gas that expands): a warning is
-    # printed when that exceeds 5% (spark_verbose > 0 prints the estimate);
-    # use energy to set the energy of a large spark in a closed vessel. Before energy
-    # was added, temp set a power rho(t) h(temp) / duration inside the radius
-    # (absolute enthalpy, sharp switch). The enthalpy rise of temp and a ramp
-    # given in steps are frozen during the run and kept in the checkpoint
-    # (<chk>/Sparks).
+    # energy: a fixed power density in a fixed region. Gas at the centre
+    # stays in it while heated gas expands out, so it ends far hotter than
+    # the mean (about T0 exp(e / (rho0 cp T0)) for an energy density e,
+    # without conduction). temp: a fixed heating rate per unit mass, so the
+    # gas left in the kernel reaches temp; the energy this takes is reported
+    # when the spark ends (spark_verbose > 0). In a closed chamber the
+    # pressure rise heats the gas beyond temp by about (gamma - 1) V_kernel / V
+    # of the rise: a warning is printed above 5%; use energy there. A warning
+    # is also printed when the edge spans more than half the radius. The
+    # enthalpy rise, frozen ramp and deposited energy are kept in <chk>/Sparks,
+    # and restored on restart if the spark's inputs are unchanged. (Before
+    # energy was added, temp set a power rho h(temp) / duration, sharp switch.)
 
     peleLM.aux_vars = a b ...              # [OPT] Names of auxiliary variables
     peleLM.a.advect = 1                    # [OPT, DEF = 1] Flag whether this variable is advected

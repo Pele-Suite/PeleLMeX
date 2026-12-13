@@ -266,99 +266,60 @@ spark_distance(
     const amrex::Real dxc = mmap.x_phys_cc(d, ic[d], gd) - x0[d];
     d2 += dxc * dxc;
   }
-  amrex::ignore_unused(j, k);
   return std::sqrt(d2);
 }
 
 } // namespace
 
 amrex::Real
-PeleLM::sparkVolume(int n) const
+PeleLM::sparkTau(int n, amrex::Real a_dt) const
 {
-  // Volume of the sphere of the spark radius clipped to the physical domain
-  // (so a spark on a symmetry plane gets the matching fraction of its
-  // energy).  Chords along x are exact; the remaining directions use midpoint
-  // quadrature.  RZ (x = r): dV = 2 pi r dr dz, integrated exactly in r.
-  const amrex::GeometryData gd = geom[0].data();
-  const amrex::Real radius = m_spark_radius[n];
-  const auto& xs = m_spark_location[n];
-  constexpr int nq = (AMREX_SPACEDIM == 3) ? 512 : 4096;
+  if (m_spark_tau[n] >= 0.0) {
+    return m_spark_tau[n];
+  }
+  return (m_spark_ramp_time[n] >= 0.0) ? m_spark_ramp_time[n]
+                                       : m_spark_ramp_steps[n] * a_dt;
+}
 
-  amrex::Real lo[AMREX_SPACEDIM];
-  amrex::Real hi[AMREX_SPACEDIM];
+amrex::Vector<amrex::Real>
+PeleLM::sparkInputs(int n) const
+{
+  amrex::Vector<amrex::Real> in = {
+    m_spark_time[n],   m_spark_duration[n],  m_spark_temp[n],
+    m_spark_energy[n], m_spark_ramp_time[n], m_spark_ramp_steps[n],
+    m_spark_radius[n], m_spark_width[n],     m_spark_width_cells[n]};
   for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-    lo[d] = std::max(
-      xs[d] - radius, m_map_eval.x_phys_from_xi(d, gd.ProbLo()[d], gd));
-    hi[d] = std::min(
-      xs[d] + radius, m_map_eval.x_phys_from_xi(d, gd.ProbHi()[d], gd));
-    if (hi[d] <= lo[d]) {
-      return 0.0;
-    }
+    in.push_back(m_spark_location[n][d]);
   }
-
-  const bool is_rz = geom[0].IsRZ();
-  const amrex::Real hy = (hi[1] - lo[1]) / nq;
-#if AMREX_SPACEDIM == 3
-  const int nz = nq;
-  const amrex::Real hz = (hi[2] - lo[2]) / nq;
-#else
-  const int nz = 1;
-  const amrex::Real hz = 1.0;
-#endif
-  amrex::Real vol = 0.0;
-  for (int k = 0; k < nz; ++k) {
-    for (int j = 0; j < nq; ++j) {
-      amrex::Real rho2 = 0.0;
-      const amrex::Real dy = lo[1] + (j + 0.5) * hy - xs[1];
-      rho2 += dy * dy;
-#if AMREX_SPACEDIM == 3
-      const amrex::Real dz = lo[2] + (k + 0.5) * hz - xs[2];
-      rho2 += dz * dz;
-#endif
-      if (rho2 >= radius * radius) {
-        continue;
-      }
-      const amrex::Real half = std::sqrt(radius * radius - rho2);
-      const amrex::Real xa = std::max(xs[0] - half, lo[0]);
-      const amrex::Real xb = std::min(xs[0] + half, hi[0]);
-      if (xb > xa) {
-        vol += is_rz ? amrex::Math::pi<amrex::Real>() * (xb * xb - xa * xa)
-                     : (xb - xa);
-      }
-    }
-  }
-  return vol * hy * hz;
+  return in;
 }
 
 amrex::Real
 PeleLM::limitDtForSparks(amrex::Real a_dt)
 {
   // Land a step on each end of the linear ramps, where the power has a kink:
-  // the trapezoidal source is then exact. Nearest kink ahead over all sparks
-  // (they are not in time order when tau > duration / 2); one within a tenth
-  // of the step (another spark's, or after a step cut short by the stop or
-  // plot time) is stepped over, at a small trapezoidal error, rather than
-  // forcing a tiny step.
-  amrex::Real left = std::numeric_limits<amrex::Real>::max();
+  // the trapezoidal source is then exact. A kink within a tenth of the step
+  // after another one (two sparks nearly together, or a ramp much shorter
+  // than the step) is stepped over, at a small trapezoidal error, rather
+  // than forcing a tiny step.
+  amrex::Vector<amrex::Real> kinks;
   for (int n = 0; n < m_n_sparks; ++n) {
     // Freeze the ramp half-width once the ramp is within two steps (one
     // given in steps then no longer follows dt while it is sampled). A ramp
     // that would start before now (time = 0, or a spark closer than a ramp
     // half-width) delays the spark so it starts now, keeping its energy.
     if (m_spark_tau[n] < 0.0) {
-      const amrex::Real tau = (m_spark_ramp_time[n] >= 0.0)
-                                ? m_spark_ramp_time[n]
-                                : m_spark_ramp_steps[n] * a_dt;
-      const amrex::Real t0 = m_spark_time[n] + m_spark_shift[n];
-      if (m_cur_time + 2.0 * a_dt >= t0 - tau) {
+      const amrex::Real tau = sparkTau(n, a_dt);
+      if (m_cur_time + 2.0 * a_dt >= m_spark_t0[n] - tau) {
         m_spark_tau[n] = tau;
-        if (m_cur_time > t0) {
+        if (m_cur_time > m_spark_t0[n]) {
           amrex::Warning(
             m_spark[n] + ": the spark started before this run reached it "
                          "(restart during the spark?); part of it is lost");
-        } else if (m_cur_time > t0 - tau) {
-          m_spark_shift[n] += m_cur_time - (t0 - tau);
-          amrex::Print() << m_spark[n] << " delayed by " << m_spark_shift[n]
+        } else if (m_cur_time > m_spark_t0[n] - tau) {
+          m_spark_t0[n] = m_cur_time + tau;
+          amrex::Print() << m_spark[n] << " delayed by "
+                         << m_spark_t0[n] - m_spark_time[n]
                          << " s so its switch-on ramp starts now\n";
         }
         if (m_spark_verbose > 0) {
@@ -368,15 +329,22 @@ PeleLM::limitDtForSparks(amrex::Real a_dt)
       }
     }
     const amrex::Real tau = m_spark_tau[n];
-    if (tau <= 0.0) {
-      continue;
+    if (tau > 0.0) {
+      const amrex::Real t0 = m_spark_t0[n];
+      const amrex::Real t1 = t0 + m_spark_duration[n];
+      kinks.insert(kinks.end(), {t0 - tau, t0 + tau, t1 - tau, t1 + tau});
     }
-    const amrex::Real t0 = m_spark_time[n] + m_spark_shift[n];
-    const amrex::Real t1 = t0 + m_spark_duration[n];
-    for (const amrex::Real kink : {t0 - tau, t0 + tau, t1 - tau, t1 + tau}) {
-      if (kink - m_cur_time > 0.1 * a_dt) {
-        left = amrex::min(left, kink - m_cur_time);
-      }
+  }
+  std::sort(kinks.begin(), kinks.end());
+  amrex::Real left = std::numeric_limits<amrex::Real>::max();
+  for (int i = 0; i < kinks.size(); ++i) {
+    const amrex::Real tol = amrex::max(
+      1.0e-10 * a_dt,
+      16.0 * std::numeric_limits<amrex::Real>::epsilon() * std::abs(kinks[i]));
+    const bool merged = i > 0 && kinks[i] - kinks[i - 1] <= 0.1 * a_dt;
+    if (kinks[i] - m_cur_time > tol && !merged) {
+      left = kinks[i] - m_cur_time;
+      break;
     }
   }
   // Ensure ~O(dt) steps by checking a little in advance
@@ -397,19 +365,16 @@ PeleLM::writeSparkCheckpoint(const std::string& a_dir) const
     amrex::FileOpenFailed(a_dir + "/Sparks");
   }
   os.precision(17);
-  // One line per spark: name, enthalpy rise frozen at ignition (temperature
-  // input) and ramp half-width frozen before the ramp (< 0: not yet), energy
-  // deposited so far, and the power and time of the last step start, which
-  // the trapezoidal deposited energy of a temperature spark is built from,
-  // and the delay of a spark whose ramp could not start in time; then the
-  // inputs these were derived from
+  // Per spark: name, state (dh, tau, deposited, last power and time of the
+  // trapezoidal deposited energy, t0), then the inputs it came from
   for (int n = 0; n < m_n_sparks; ++n) {
     os << m_spark[n] << " " << m_spark_dh[n] << " " << m_spark_tau[n] << " "
        << m_spark_deposited[n] << " " << m_spark_last_power[n] << " "
-       << m_spark_last_time[n] << " " << m_spark_shift[n] << " "
-       << m_spark_time[n] << " " << m_spark_duration[n] << " "
-       << m_spark_temp[n] << " " << m_spark_energy[n] << " "
-       << m_spark_ramp_time[n] << " " << m_spark_ramp_steps[n] << "\n";
+       << m_spark_last_time[n] << " " << m_spark_t0[n];
+    for (const amrex::Real x : sparkInputs(n)) {
+      os << " " << x;
+    }
+    os << "\n";
   }
 }
 
@@ -427,43 +392,33 @@ PeleLM::readSparkCheckpoint(const std::string& a_dir)
   while (std::getline(is, line)) {
     std::istringstream ls(line);
     std::string name;
-    amrex::Real dh = 0.0, tau = 0.0, deposited = 0.0, last_power = 0.0;
-    amrex::Real last_time = 0.0, shift = 0.0;
-    // The inputs the state was derived from: time, duration, temp, energy,
-    // ramp_time, ramp_steps
-    amrex::Real in[6];
-    ls >> name >> dh >> tau >> deposited >> last_power >> last_time >> shift;
-    for (auto& x : in) {
+    amrex::Real state[6];
+    ls >> name;
+    for (auto& x : state) {
       ls >> x;
     }
-    if (ls.fail()) {
-      continue;
+    amrex::Vector<amrex::Real> in;
+    for (amrex::Real x = 0.0; ls >> x;) {
+      in.push_back(x);
     }
     for (int n = 0; n < m_n_sparks; ++n) {
       if (m_spark[n] != name) {
         continue;
       }
-      // Changed inputs (e.g. a spark moved later or made hotter on
+      // Changed inputs (e.g. a spark moved, made hotter or later on
       // restart) start the spark afresh
-      const amrex::Real now[6] = {m_spark_time[n],      m_spark_duration[n],
-                                  m_spark_temp[n],      m_spark_energy[n],
-                                  m_spark_ramp_time[n], m_spark_ramp_steps[n]};
-      if (!std::equal(std::begin(in), std::end(in), std::begin(now))) {
+      if (in != sparkInputs(n)) {
         amrex::Print() << m_spark[n]
                        << ": inputs changed since the checkpoint, "
                           "starting it afresh\n";
         continue;
       }
-      if (m_spark_temp[n] > 0.0 && dh >= 0.0) {
-        m_spark_dh[n] = dh;
-      }
-      if (tau >= 0.0) {
-        m_spark_tau[n] = tau;
-      }
-      m_spark_deposited[n] = deposited;
-      m_spark_last_power[n] = last_power;
-      m_spark_last_time[n] = last_time;
-      m_spark_shift[n] = shift;
+      m_spark_dh[n] = state[0];
+      m_spark_tau[n] = state[1];
+      m_spark_deposited[n] = state[2];
+      m_spark_last_power[n] = state[3];
+      m_spark_last_time[n] = state[4];
+      m_spark_t0[n] = state[5];
     }
   }
 }
@@ -477,14 +432,10 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
   // The t^n evaluation of a regular step
   const bool step_start = (a_timestamp == AmrOldTime) && (a_is_initIter == 0);
   for (int n = 0; n < m_n_sparks; ++n) {
-    amrex::Real tau = m_spark_tau[n];
-    if (tau < 0.0) {
-      // Not frozen yet (limitDtForSparks freezes it before the ramp): the
-      // spark is still far off, so this only sizes the activity window
-      tau = (m_spark_ramp_time[n] >= 0.0) ? m_spark_ramp_time[n]
-                                          : m_spark_ramp_steps[n] * m_dt;
-    }
-    const amrex::Real t0 = m_spark_time[n] + m_spark_shift[n];
+    // Not frozen yet only while the spark is far off (limitDtForSparks
+    // freezes it before the ramp): it then only sizes the activity window
+    const amrex::Real tau = sparkTau(n, m_dt);
+    const amrex::Real t0 = m_spark_t0[n];
     const amrex::Real t1 = t0 + m_spark_duration[n];
     // Power shape at this time (a point value). Without ext_sources_SDC the
     // t^n source is held over the step: use the exact step average instead,
@@ -496,10 +447,11 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
                                 m_dt
                             : spark_power_shape(time, t0, t1, tau);
     // A step starting here may still overlap the spark even if p(t^n) = 0,
-    // or end where a sharp switch-on starts: the energy must then be set
-    // (temperature input) and counted
+    // or end on a sharp switch-on: the energy must then be set (temperature
+    // input) and counted
     const bool in_step =
-      step_start && time + m_dt >= t0 - tau && time < t1 + tau;
+      step_start && time < t1 + tau &&
+      (time + m_dt > t0 - tau || (tau <= 0.0 && time + m_dt >= t0));
     const bool temp_input = m_spark_temp[n] > 0.0;
     // Deposited energy of a temperature spark with ext_sources_SDC:
     // trapezoidal in time over the powers at the step starts, closed here
@@ -527,20 +479,22 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
       continue;
     }
 
-    if (m_spark_volume[n] < 0.0) {
-      m_spark_volume[n] = sparkVolume(n);
+    const amrex::Real radius = m_spark_radius[n];
+    const MeshMapEvaluator mmap = m_map_eval;
+    amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> x0;
+    bool in_domain = true;
+    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
+      x0[d] = m_spark_location[n][d];
+      const amrex::GeometryData gd0 = geom[0].data();
+      in_domain =
+        in_domain &&
+        x0[d] + radius > mmap.x_phys_from_xi(d, gd0.ProbLo()[d], gd0) &&
+        x0[d] - radius < mmap.x_phys_from_xi(d, gd0.ProbHi()[d], gd0);
     }
-    if (m_spark_volume[n] <= 0.0) {
+    if (!in_domain) {
       amrex::Warning(m_spark[n] + " not in domain!");
       continue;
     }
-
-    const amrex::Real radius = m_spark_radius[n];
-    amrex::GpuArray<amrex::Real, AMREX_SPACEDIM> x0;
-    for (int d = 0; d < AMREX_SPACEDIM; ++d) {
-      x0[d] = m_spark_location[n][d];
-    }
-    const MeshMapEvaluator mmap = m_map_eval;
 
     // Edge width from the grid: width_cells x the physical cell size (largest
     // direction) at the spark centre, on the finest level whose grids hold
@@ -647,13 +601,10 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
               w * rho * c2m::Cp(cv) * dV,
               w * dV};
           });
-        sums[0] += amrex::get<0>(r);
-        sums[1] += amrex::get<1>(r);
-        sums[2] += amrex::get<2>(r);
-        sums[3] += amrex::get<3>(r);
-        sums[4] += amrex::get<4>(r);
-        sums[5] += amrex::get<5>(r);
-        sums[6] += amrex::get<6>(r);
+        const auto a = amrex::tupleToArray(r);
+        for (int i = 0; i < 7; ++i) {
+          sums[i] += a[i];
+        }
       }
       amrex::ParallelDescriptor::ReduceRealSum(sums, 7);
       amrex::Real dh_mean = 0.0;
@@ -734,7 +685,6 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
               spark_distance(i, j, k, x0, mmap, gd), radius, delta);
           });
       }
-      amrex::Gpu::streamSynchronize();
     }
 
     if (temp_input) {
@@ -761,7 +711,8 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
         } else {
           // The t^n source is held over the step
           m_spark_deposited[n] += power * m_dt;
-          if (time + m_dt >= t1 + tau && m_spark_verbose > 0) {
+          if (
+            time < t1 + tau && time + m_dt >= t1 + tau && m_spark_verbose > 0) {
             amrex::Print() << m_spark[n]
                            << " deposited energy: " << m_spark_deposited[n]
                            << "\n";
@@ -791,6 +742,7 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
             }
           });
       }
+      amrex::Gpu::streamSynchronize(); // before the kernel is freed
       continue;
     }
 
@@ -802,7 +754,7 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
         m_ext_sources_SDC ? spark_power_shape(time + m_dt, t0, t1, tau) : p;
       m_spark_deposited[n] +=
         m_spark_energy[n] / m_spark_duration[n] * m_dt * 0.5 * (p + p_end);
-      if (time + m_dt >= t1 + tau && m_spark_verbose > 0) {
+      if (time < t1 + tau && time + m_dt >= t1 + tau && m_spark_verbose > 0) {
         amrex::Print() << m_spark[n]
                        << " deposited energy: " << m_spark_deposited[n]
                        << ", target " << m_spark_energy[n] << ", rel. error "
@@ -827,7 +779,6 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
     if (verb) {
       amrex::Print() << m_spark[n] << " active on level " << spark_lev
                      << ", edge width " << delta << ", power fraction " << p
-                     << ", sphere volume " << m_spark_volume[n]
                      << ", kernel integral " << kernel_sum << "\n";
     }
     for (int lev = 0; lev <= finest_level; ++lev) {
@@ -842,8 +793,8 @@ PeleLM::addSpark(const TimeStamp a_timestamp, const int a_is_initIter)
           }
         });
     }
+    amrex::Gpu::streamSynchronize(); // before the kernel is freed
   }
-  amrex::Gpu::streamSynchronize();
 }
 
 // Manifold model - dissipation rate sources for variances

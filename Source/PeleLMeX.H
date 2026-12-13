@@ -936,18 +936,19 @@ public:
   //! deposited-energy diagnostic.
   void addSpark(const PeleLM::TimeStamp a_time, const int a_is_initIter = 0);
 
-  //! Freeze the spark ramp widths given in steps and shorten \p a_dt so a
-  //! step lands on each end of a compact (linear, cosine) power ramp.
+  //! Freeze the spark ramp widths and shorten \p a_dt so a step lands on
+  //! each end of the linear power ramps.
   amrex::Real limitDtForSparks(amrex::Real a_dt);
 
-  //! Volume of spark \p n's sphere clipped to the physical domain
-  //! (RZ-weighted): the volume its energy is normalised to.
-  amrex::Real sparkVolume(int n) const;
+  //! Spark \p n's ramp half-width: frozen, else from its inputs and \p a_dt.
+  [[nodiscard]] amrex::Real sparkTau(int n, amrex::Real a_dt) const;
 
-  //! Spark enthalpy rises frozen at ignition, ramp half-widths frozen before
-  //! the ramp and deposited energies, written to / read from
-  //! <checkpoint>/Sparks
-  //! so a restart during a spark keeps them.
+  //! Spark \p n's inputs that its run-time state is derived from.
+  [[nodiscard]] amrex::Vector<amrex::Real> sparkInputs(int n) const;
+
+  //! Spark state derived during the run (enthalpy rise, ramp half-width,
+  //! start, deposited energy) in <checkpoint>/Sparks, so a restart during a
+  //! spark keeps it; restored only if the spark's inputs are unchanged.
   void writeSparkCheckpoint(const std::string& a_dir) const;
   void readSparkCheckpoint(const std::string& a_dir);
 
@@ -2430,13 +2431,11 @@ public:
   // or (when width > 0) a fixed physical width [m]
   amrex::Vector<amrex::Real> m_spark_width_cells;
   amrex::Vector<amrex::Real> m_spark_width;
-  // Clipped sphere volume (lazily computed, < 0 until then)
-  amrex::Vector<amrex::Real> m_spark_volume;
   // Ramp half-width tau of the power switch on and off: a fixed time
   // ramp_time [s], or ramp_steps x the step size, frozen before the ramp
-  // (m_spark_tau, < 0 until then); a spark whose ramp would start before
-  // then is delayed by m_spark_shift so it starts then
-  amrex::Vector<amrex::Real> m_spark_shift;
+  // (m_spark_tau, < 0 until then). m_spark_t0 is the switch-on time: the
+  // input time, later if the ramp would otherwise start before it is frozen
+  amrex::Vector<amrex::Real> m_spark_t0;
   amrex::Vector<amrex::Real> m_spark_ramp_time;
   amrex::Vector<amrex::Real> m_spark_ramp_steps;
   amrex::Vector<amrex::Real> m_spark_tau;
