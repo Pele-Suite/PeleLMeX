@@ -273,6 +273,9 @@ PeleLMeX algorithm
     peleLM.periodic_channel_dir = 2        # [OPT, DEF= -1] Required if do_periodic_channel != 0. Direction to apply pressure gradient.
     peleLM.closed_chamber = 0              # [OPT] Override the automatic detection of closed chamber (based on Outflow(s))
     peleLM.floor_species = 0               # [OPT, DEF=0] Crudely enforce mass fraction positivity
+    peleLM.max_step_retries = 0            # [OPT, DEF=0] Redo a time step whose chemistry integration fails, with a smaller dt, up to this many times (0: off)
+    peleLM.step_retry_factor = 0.5         # [OPT, DEF=0.5] dt factor of each retry
+    peleLM.step_reject_negY = 1e-3         # [OPT, DEF=1e-3] With max_step_retries > 0: also reject a step if a mass fraction is below minus this after the chemistry (<= 0: off)
     peleLM.deltaT_verbose = 0              # [OPT, DEF=max(peleLM.v-1,0)] Verbose of the deltaT iterative solve algorithm
     peleLM.deltaT_iterMax = 5              # [OPT, DEF=10] Maximum number of deltaT iterations
     peleLM.deltaT_tol = 1e-10              # [OPT, DEF=1.e-10] Tolerance of the deltaT solve
@@ -313,6 +316,26 @@ PeleLMeX algorithm
     peleLM.ext_sources_SDC = 1             # [OPT, DEF=1 if sdc_iterMax >= 2 and user defined or spark sources or a Manifold variance are active, else 0] Re-evaluate the user defined, spark and variance sources at t^{n+1,k} in each SDC iteration and use 0.5(S^n + S^{n+1,k}) (requires sdc_iterMax >= 2 and low Mach, otherwise ignored); set to 0 to keep S^n over the step; spray, soot and radiation sources stay at S^n. modify_ext_sources is then also called at t^{n+1} with state_old = state_new = the t^{n+1,k} iterate, so user sources must depend only on the time and state passed in. Independently of ext_sources_SDC, the user defined and spark sources are also evaluated at t = 0 (modify_ext_sources with state_old = state_new = the initial state) for the divU of the initial projection.
     peleLM.ext_rho_implicit = 0            # [OPT, DEF=0] Low Mach: treat the -u extrho term of the velocity forcing (the momentum carried by an external mass source, e.g. spray evaporation) Crank-Nicolson, half with u^n and half implicitly in the velocity diffusion solve, instead of explicitly with u^n; mass sinks (extrho < 0) stay explicit
     peleLM.add_variance_sources = 1        # [OPT, DEF=1] (only relevant for Manifold EOS) include production/dissipation for variances if present in model
+
+With ``peleLM.max_step_retries > 0``, PeleLMeX checks the chemistry
+integration of every SDC iteration on every level.  A step fails if CVODE
+fails in a cell (``cvode.abort_on_failure`` is then set to ``0`` unless given,
+so that CVODE flags the cell instead of aborting the run) or if a mass fraction
+is below ``-peleLM.step_reject_negY`` after the integration (not checked with
+the manifold EOS, whose variables are not mass fractions).  Cells covered by a
+finer level are not checked.  During the initial projection and the initial
+iterations only CVODE failures are checked, and one stops the run.  Only
+``ReactorCvode`` flags failed cells: with another ``peleLM.chem_integrator``
+only the negative mass fraction test applies (a warning says so).  The failed
+cells
+are reported (``CHEMFAIL`` lines), the state goes back to the start of the step
+and the step is redone with ``dt * peleLM.step_retry_factor``.  After
+``max_step_retries`` failed retries the run aborts.  The following steps grow dt
+back by ``amr.dt_change_max`` per step (with ``amr.fixed_dt``, the next step
+returns to it).  The retried step does not use ``IR_extrapolation`` (its history
+restarts).  Not available with plasma, or with spray particles
+(``peleLM.do_spray_particles = 1``; a spray build can use it with spray
+particles off).
 
 The first SDC iteration uses the previous step's time-averaged reaction rate
 ``I_R`` as the reaction forcing of advection and diffusion; later iterations

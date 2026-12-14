@@ -48,6 +48,10 @@ PeleLM::Advance(const int is_initIter)
   // TIME
   // Compute time-step size
   m_dt = computeDt(is_initIter, AmrOldTime);
+  if (m_dt_retry > 0.0) {
+    // Redo of a rejected step (advanceWithRetries)
+    m_dt = m_dt_retry;
+  }
 
 #ifdef PELE_USE_SPRAY
   // Create the state MF used for spray interpolation
@@ -218,7 +222,11 @@ PeleLM::Advance(const int is_initIter)
 
     // SDC iterations
     for (m_sdcIter = 1; m_sdcIter <= m_nSDCmax; ++m_sdcIter) {
-      oneSDC(m_sdcIter, advData, diffData);
+      oneSDC(m_sdcIter, advData, diffData, is_initIter);
+      if (m_step_failed) {
+        // Chemistry failed: the step is rejected (advanceWithRetries)
+        return;
+      }
     }
     markIRSample(is_initIter);
 
@@ -339,7 +347,8 @@ void
 PeleLM::oneSDC(
   const int sdcIter,
   const std::unique_ptr<AdvanceAdvData>& advData,
-  const std::unique_ptr<AdvanceDiffData>& diffData)
+  const std::unique_ptr<AdvanceDiffData>& diffData,
+  const int is_initIter)
 {
   BL_PROFILE("PeleLMeX::oneSDC()");
 
@@ -526,8 +535,13 @@ PeleLM::oneSDC(
     // Get external forcing for chemistry
     getScalarReactForce(advData);
 
-    // Integrate chemistry
-    advanceChemistry(advData);
+    // Integrate chemistry.  The initial iterations check CVODE failures only,
+    // as the initial projection does: a negative mass fraction there does not
+    // stop the run, as without retries
+    advanceChemistry(advData, /*a_check_negY=*/is_initIter == 0);
+    if (m_step_failed) {
+      return;
+    }
   }
   if (m_verbose > 1) {
     amrex::Real ScalReacEnd =

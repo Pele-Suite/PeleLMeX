@@ -838,7 +838,8 @@ public:
    * the advection/diffusion component of the advance function in the SDC
    * context
    */
-  void advanceChemistry(const std::unique_ptr<AdvanceAdvData>& advData);
+  void advanceChemistry(
+    const std::unique_ptr<AdvanceAdvData>& advData, bool a_check_negY = true);
 
   /**
    * \brief Performing the chemistry integration on a given level, for a fixed
@@ -1819,7 +1820,8 @@ public:
   void oneSDC(
     const int sdcIter,
     const std::unique_ptr<AdvanceAdvData>& advData,
-    const std::unique_ptr<AdvanceDiffData>& diffData);
+    const std::unique_ptr<AdvanceDiffData>& diffData,
+    const int is_initIter = 0);
 
   bool checkForNaNs();
   void copyTransportOldToNew();
@@ -2532,6 +2534,18 @@ public:
 
   // SDC
   int m_nSDCmax = 1;
+
+  // Step rejection: redo a time step with a smaller dt when the chemistry
+  // integration fails (peleLM.max_step_retries > 0)
+  int m_max_step_retries = 0;
+  amrex::Real m_step_retry_factor = 0.5;
+  amrex::Real m_step_reject_negY = 1.0e-3;
+  bool m_step_failed = false;
+  amrex::Real m_dt_retry = -1.0;
+  // Step retry: I_R at t^n, kept between steps (reallocated on a regrid)
+  amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_IR_save;
+  bool checkChemistryFailure(int lev, bool a_check_negY = true);
+  void advanceWithRetries();
   // Reaction forcing of the first SDC iteration (see extrapolateIR):
   // 0: previous step's I_R; 1: linear extrapolation from the last two steps;
   // 2: minmod-limited slope from the last three steps (none at extrema);
