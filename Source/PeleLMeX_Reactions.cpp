@@ -93,9 +93,11 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
       fc_h.copy<amrex::RunOn::Device>(ldataR_p->functC[mfi], bx);
       amrex::FArrayBox T_h(bx, 1, amrex::The_Pinned_Arena());
       T_h.copy<amrex::RunOn::Device>(ldataOld_p->state[mfi], TEMP, 0, 1);
+#ifndef USE_MANIFOLD_EOS
       amrex::FArrayBox rY_h(bx, NUM_SPECIES, amrex::The_Pinned_Arena());
       rY_h.copy<amrex::RunOn::Device>(
         ldataNew_p->state[mfi], FIRSTSPEC, 0, NUM_SPECIES);
+#endif
       amrex::IArrayBox m_h;
       if (masked) {
         m_h.resize(bx, 1, amrex::The_Pinned_Arena());
@@ -105,7 +107,9 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
       auto const& msk = masked ? m_h.const_array() : amrex::Array4<int const>{};
       auto const& fc = fc_h.const_array();
       auto const& T = T_h.const_array();
+#ifndef USE_MANIFOLD_EOS
       auto const& rY = rY_h.const_array();
+#endif
       amrex::LoopOnCpu(bx, [&](int i, int j, int k) {
         if (masked && msk(i, j, k) == 0) {
           return;
