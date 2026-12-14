@@ -83,6 +83,11 @@ PeleLM::computeDt(const int is_init, const TimeStamp a_time)
     }
   }
 
+  // Freeze spark ramps given in steps and land steps on linear switch kinks
+  if (is_init == 0 && m_n_sparks > 0) {
+    estdt = limitDtForSparks(estdt);
+  }
+
   //----------------------------------------------------------------
   // A fixed dt bypasses every stability estimate: still evaluate them and
   // say so when the step about to be taken is larger than the solver's own.

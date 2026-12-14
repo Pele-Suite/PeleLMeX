@@ -839,6 +839,29 @@ getHGivenT(
   }
 }
 
+// Heat release rate -sum_n h_n(T) . omega_n (MKS) in one cell
+AMREX_GPU_DEVICE
+AMREX_FORCE_INLINE
+amrex::Real
+getHeatReleaseGivenT(
+  const amrex::Real T,
+  amrex::Array4<const amrex::Real> const& I_R,
+  const int i,
+  const int j,
+  const int k,
+  pele::physics::eos::EosParm<pele::physics::PhysicsType::eos_type> const*
+    eosparm) noexcept
+{
+  auto eos = pele::physics::PhysicsType::eos(eosparm);
+  amrex::Real hi_spec_cgs[NUM_SPECIES] = {0.0};
+  eos.T2Hi(T, hi_spec_cgs);
+  amrex::Real hrr = 0.0;
+  for (int n = 0; n < NUM_SPECIES; ++n) {
+    hrr -= c2m::H(hi_spec_cgs[n]) * I_R(i, j, k, n);
+  }
+  return hrr;
+}
+
 AMREX_GPU_DEVICE
 AMREX_FORCE_INLINE
 void
@@ -857,6 +880,7 @@ makeVelForce(
   amrex::Array4<const amrex::Real> const& rho,
   amrex::Array4<const amrex::Real> const& extmom,
   amrex::Array4<const amrex::Real> const& extrho,
+  const amrex::Real extrho_explicit,
   amrex::Array4<amrex::Real> const& force) noexcept
 {
   // Switch between incompressible/low-Mach rhos
@@ -877,12 +901,18 @@ makeVelForce(
     force(i, j, k, pseudo_gravity_dir) += dV_control * rho_lcl;
   }
 
-  // rho Du/Dt = extmom - u extrho. Incompressible: no mass source (extrho
-  // only points at a placeholder).
+  // rho Du/Dt = extmom - u extrho; extrho_explicit is the fraction of the
+  // u extrho term kept explicit (the rest is in the velocity solve). Sinks
+  // stay fully explicit so the solve's A coefficient stays positive.
+  // Incompressible: no mass source.
   for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
     force(i, j, k, idim) += extmom(i, j, k, idim);
-    if (is_incomp == 0) {
-      force(i, j, k, idim) -= vel(i, j, k, idim) * extrho(i, j, k);
+  }
+  if (is_incomp == 0) {
+    const amrex::Real fexp =
+      (extrho(i, j, k) < 0.0) ? amrex::Real(1.0) : extrho_explicit;
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+      force(i, j, k, idim) -= fexp * vel(i, j, k, idim) * extrho(i, j, k);
     }
   }
 }
