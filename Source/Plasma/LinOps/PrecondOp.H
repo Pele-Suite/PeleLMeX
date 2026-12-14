@@ -82,7 +82,6 @@ public:
 
   // MLMG options (ef.precond.*). The defaults are MLMG's.
   int m_diff_verbose = 0;
-  int m_drift_verbose = 0;
   int m_Stilda_verbose = 0;
   int m_bottom_verbose = 0;
   int m_fixed_mg_it = -1;

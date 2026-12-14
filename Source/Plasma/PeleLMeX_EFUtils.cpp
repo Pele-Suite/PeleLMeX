@@ -1,5 +1,4 @@
 #include <PeleLMeX.H>
-#include <PeleLMeX_K.H>
 #include <PeleLMeX_EF_K.H>
 #include <PeleLMeX_BCfill.H>
 #include <AMReX_FillPatchUtil.H>
@@ -118,8 +117,8 @@ PeleLM::scaleNLResid(
   const amrex::Real /*phiVScale*/)
 {
   for (int lev = 0; lev <= finest_level; ++lev) {
-    a_resid[lev]->mult(1.0 / FnE_scale, 0, 1, 1);
-    a_resid[lev]->mult(1.0 / FphiV_scale, 1, 1, 1);
+    a_resid[lev]->mult(1.0 / FnE_scale, 0, 1, 0);
+    a_resid[lev]->mult(1.0 / FphiV_scale, 1, 1, 0);
   }
 }
 

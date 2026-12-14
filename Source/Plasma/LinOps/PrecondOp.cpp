@@ -49,7 +49,6 @@ PrecondOp::PrecondOp(PeleLM* a_pelelm) : m_pelelm(a_pelelm)
   m_mlmg_diff->setPreSmooth(m_num_pre_smooth);
   m_mlmg_diff->setPostSmooth(m_num_post_smooth);
   m_mlmg_drift = std::make_unique<amrex::MLMG>(*m_drift);
-  m_mlmg_drift->setVerbose(m_drift_verbose);
   m_mlmg_Stilda = std::make_unique<amrex::MLMG>(*m_Stilda);
   setMLMGOptions(
     *m_mlmg_Stilda, m_Stilda_verbose, m_Stilda_bottom_solver,
@@ -166,41 +165,43 @@ PrecondOp::setDiffOpCCoeff(
   // keeps the full flux, so only the convergence rate can change.
   // setDiffOpBCs must come first.
   const amrex::Box& domain = m_pelelm->Geom(lev).Domain();
-  amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> cCoeff;
+  // Copies only in the directions with a Neumann face
+  amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> cClipped;
+  amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM> cCoeff = a_cCoeff;
   for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-    const amrex::MultiFab& c_in = *a_cCoeff[idim];
-    cCoeff[idim].define(
-      c_in.boxArray(), c_in.DistributionMap(), c_in.nComp(), 0);
-    amrex::MultiFab::Copy(cCoeff[idim], c_in, 0, 0, c_in.nComp(), 0);
-    const bool lo_neumann = m_diff_lobc[idim] == amrex::LinOpBCType::Neumann;
-    const bool hi_neumann = m_diff_hibc[idim] == amrex::LinOpBCType::Neumann;
-    if (!lo_neumann && !hi_neumann) {
+    const amrex::Array<bool, 2> neumann = {
+      m_diff_lobc[idim] == amrex::LinOpBCType::Neumann,
+      m_diff_hibc[idim] == amrex::LinOpBCType::Neumann};
+    if (!neumann[0] && !neumann[1]) {
       continue;
     }
-    const amrex::Box lo_face = amrex::bdryLo(domain, idim);
-    const amrex::Box hi_face = amrex::bdryHi(domain, idim);
+    const amrex::MultiFab& c_in = *a_cCoeff[idim];
     const int ncomp = c_in.nComp();
-    for (amrex::MFIter mfi(cCoeff[idim]); mfi.isValid(); ++mfi) {
+    cClipped[idim].define(c_in.boxArray(), c_in.DistributionMap(), ncomp, 0);
+    amrex::MultiFab::Copy(cClipped[idim], c_in, 0, 0, ncomp, 0);
+    cCoeff[idim] = &cClipped[idim];
+    const amrex::Array<amrex::Box, 2> faces = {
+      amrex::bdryLo(domain, idim), amrex::bdryHi(domain, idim)};
+    for (amrex::MFIter mfi(cClipped[idim]); mfi.isValid(); ++mfi) {
       const amrex::Box& vbx = mfi.validbox();
-      const auto& c = cCoeff[idim].array(mfi);
-      // Inflow is c > 0 through a low face and c < 0 through a high one
-      if (lo_neumann && vbx.intersects(lo_face)) {
+      const auto& c = cClipped[idim].array(mfi);
+      // Inflow is c > 0 through a low face and c < 0 through a high one:
+      // keep s c <= 0, with s = +1 low and -1 high
+      for (int side = 0; side < 2; ++side) {
+        if (!neumann[side] || !vbx.intersects(faces[side])) {
+          continue;
+        }
+        const amrex::Real sgn = (side == 0) ? 1.0 : -1.0;
         amrex::ParallelFor(
-          vbx & lo_face, ncomp,
+          vbx & faces[side], ncomp,
           [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
-            c(i, j, k, n) = amrex::min(c(i, j, k, n), amrex::Real(0.0));
-          });
-      }
-      if (hi_neumann && vbx.intersects(hi_face)) {
-        amrex::ParallelFor(
-          vbx & hi_face, ncomp,
-          [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
-            c(i, j, k, n) = amrex::max(c(i, j, k, n), amrex::Real(0.0));
+            c(i, j, k, n) =
+              sgn * amrex::min(sgn * c(i, j, k, n), amrex::Real(0.0));
           });
       }
     }
   }
-  m_diff->setDriftCoeffs(lev, amrex::GetArrOfConstPtrs(cCoeff));
+  m_diff->setDriftCoeffs(lev, cCoeff);
 }
 
 void
@@ -292,7 +293,6 @@ PrecondOp::readParameters()
   amrex::ParmParse pp("ef.precond");
 
   pp.query("diff_verbose", m_diff_verbose);
-  pp.query("drift_verbose", m_drift_verbose);
   pp.query("Stilda_verbose", m_Stilda_verbose);
   pp.query("bottom_verbose", m_bottom_verbose);
   pp.query("fixedIter", m_fixed_mg_it);

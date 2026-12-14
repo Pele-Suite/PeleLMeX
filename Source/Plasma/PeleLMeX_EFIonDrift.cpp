@@ -1,6 +1,4 @@
 #include <PeleLMeX.H>
-#include <PeleLMeX_K.H>
-#include <PeleLMeX_EF_Constants.H>
 #include <AMReX_FillPatchUtil.H>
 #include <PeleLMeX_BCfill.H>
 

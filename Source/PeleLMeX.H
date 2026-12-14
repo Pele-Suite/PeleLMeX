@@ -1900,6 +1900,10 @@ public:
     const std::unique_ptr<AdvanceDiffData>& diffData,
     const std::unique_ptr<AdvanceAdvData>& advData);
 
+  // Unscaled, fill-patched nE of a non-linear state
+  amrex::Vector<amrex::MultiFab>
+  unscaledNLnE(const amrex::Vector<amrex::MultiFab*>& a_nlstate);
+
   void nonLinearResidual(
     const amrex::Real a_dt,
     const amrex::Vector<amrex::MultiFab*>& a_nlstate,
@@ -1953,13 +1957,14 @@ public:
   amrex::Real nlSolveDot(
     const amrex::Vector<const amrex::MultiFab*>& a_MF1,
     const amrex::Vector<const amrex::MultiFab*>& a_MF2) const;
-  void nlSolveNorm(
-    const amrex::Vector<const amrex::MultiFab*>& a_MF, amrex::Real& norm) const;
+  amrex::Real
+  nlSolveNorm(const amrex::Vector<const amrex::MultiFab*>& a_MF) const;
 
   int testExitNewton(
     const int newtonIter,
     const amrex::Real max_res,
-    const amrex::Real norm_newtonDir);
+    const amrex::Real norm_newtonDir,
+    const bool lineSearchFailed);
 
   // nlState += a_alpha * a_update, then average down
   void updateNLState(

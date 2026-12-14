@@ -1115,7 +1115,7 @@ PeleLM::readParameters()
     ppgmres.query("left_precond", m_ef_GMRES_left_precond);
   }
   ppef.query("PC_approx", m_ef_PC_approx);
-  ppef.query("PC_damping", m_ABecCecOmega);
+  ppef.query("PC_damping", m_ef_PC_damping);
   ppef.query("advection_scheme_order", m_nEAdvOrder);
   AMREX_ALWAYS_ASSERT(m_nEAdvOrder == 1 || m_nEAdvOrder == 2);
 

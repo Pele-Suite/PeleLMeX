@@ -931,7 +931,6 @@ unconverged state.
     gmres.left_precond = 1           # [OPT, DEF=1] Precondition on the left (1) or on the right (0, flexible GMRES)
 
     ef.precond.diff_verbose = 0      # [OPT, DEF=0] Verbosity of the electron operator's MLMG
-    ef.precond.drift_verbose = 0     # [OPT, DEF=0] Verbosity of the drift operator's MLMG (applied, not solved)
     ef.precond.Stilda_verbose = 0    # [OPT, DEF=0] Verbosity of the potential operator's MLMG
     ef.precond.bottom_verbose = 0    # [OPT, DEF=0] Bottom solver verbosity, both solves
     ef.precond.fixedIter = -1        # [OPT, DEF=-1] If > 0, a fixed number of MLMG iterations, both solves; with gmres.left_precond = 1 the bottom solvers then default to the smoother
