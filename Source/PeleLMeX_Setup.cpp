@@ -170,6 +170,15 @@ PeleLM::Setup()
       m_chem_integrator = "ReactorNull";
       amrex::ParmParse pp("peleLM");
       pp.query("chem_integrator", m_chem_integrator);
+      if (
+        m_max_step_retries > 0 && m_chem_integrator != "ReactorCvode" &&
+        m_chem_integrator != "ReactorNull") {
+        // Only ReactorCvode flags a failed cell (negative function count)
+        amrex::Print()
+          << " WARNING: with peleLM.chem_integrator = " << m_chem_integrator
+          << ", peleLM.max_step_retries only detects negative mass fractions "
+             "(peleLM.step_reject_negY), not integration failures\n";
+      }
       m_reactor =
         pele::physics::reactions::ReactorBase::create(m_chem_integrator);
       m_reactor->init(reactor_type, ncells_chem);
@@ -829,6 +838,24 @@ PeleLM::readParameters()
   pp.query("print_chi_convergence", m_print_chi_convergence);
   parseUserKey(pp, "chi_correction_type", chicorr, m_chi_correction_type);
   pp.query("floor_species", m_floor_species);
+  pp.query("max_step_retries", m_max_step_retries);
+  pp.query("step_retry_factor", m_step_retry_factor);
+  pp.query("step_reject_negY", m_step_reject_negY);
+  AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+    m_step_retry_factor > 0.0 && m_step_retry_factor < 1.0,
+    "peleLM.step_retry_factor must be in (0,1)");
+  if (m_max_step_retries > 0) {
+    // Sprays: checked after SprayReadParameters (do_spray_particles)
+#ifdef PELE_USE_PLASMA
+    amrex::Abort("peleLM.max_step_retries > 0 is not supported with plasma");
+#endif
+    // A failed CVODE integration must come back to PeleLMeX (flagged in the
+    // function count) rather than abort, so that the step can be redone
+    amrex::ParmParse ppcv("cvode");
+    if (!ppcv.contains("abort_on_failure")) {
+      ppcv.add("abort_on_failure", 0);
+    }
+  }
   pp.query("dPdt_factor", m_dpdtFactor);
   pp.query("memory_checks", m_checkMem);
   pp.query("divu_dt_factor", m_divu_dtFactor);
@@ -1096,6 +1123,12 @@ PeleLM::readParameters()
 
 #ifdef PELE_USE_SPRAY
   SprayReadParameters();
+  if (do_spray_particles && m_max_step_retries > 0) {
+    // A rejected step would have to restore the particles too
+    amrex::Abort(
+      "peleLM.max_step_retries > 0 is not supported with spray particles; "
+      "set peleLM.do_spray_particles = 0 or peleLM.max_step_retries = 0");
+  }
   if (do_spray_particles && m_mesh_mapping) {
     amrex::Abort(
       "Spray particles are not supported with geometry.mesh_mapping: the "
