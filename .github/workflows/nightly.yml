@@ -24,7 +24,7 @@ jobs:
   # The ref is the PelePhysics submodule's commit: bump them together. The
   # workflow and its scripts stay at that commit; only the code moves.
   Tests:
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-tests.yml@8e9f1fd8cc60a2c84da12dbeccc22d4a55e08c84
     with:
       python-packages: pytest pandas numpy scipy matplotlib
       # The checkout is shallow: fetch each development tip. SUNDIALS stays
