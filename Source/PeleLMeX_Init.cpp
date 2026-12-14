@@ -59,12 +59,8 @@ PeleLM::MakeNewLevelFromScratch(
 #endif
 
   // Initialize the LevelData
-  m_leveldata_old[lev] = std::make_unique<LevelData>(
-    grids[lev], dmap[lev], *m_factory[lev], m_incompressible, m_has_divu,
-    m_nAux, m_nGrowState, m_use_soret, static_cast<int>(m_do_les));
-  m_leveldata_new[lev] = std::make_unique<LevelData>(
-    grids[lev], dmap[lev], *m_factory[lev], m_incompressible, m_has_divu,
-    m_nAux, m_nGrowState, m_use_soret, static_cast<int>(m_do_les));
+  std::tie(m_leveldata_new[lev], m_leveldata_old[lev]) =
+    makeLevelData(grids[lev], dmap[lev], *m_factory[lev]);
 
   if (max_level > 0 && lev != max_level) {
     m_coveredMask[lev] =
@@ -481,18 +477,7 @@ PeleLM::projectInitSolution()
     // Subcycling IAMR/PeleLM first does a projection with no reaction divU
     // which can make the dt for evaluating I_R better
     if (m_has_divu != 0) {
-      constexpr int is_initialization = 1;    // Yes we are
-      constexpr int computeDiffusionTerm = 1; // Needed here
-      constexpr int do_avgDown = 1;           // Always
-
-      // Light version of the diffusion data container
-      std::unique_ptr<AdvanceDiffData> diffData;
-      diffData = std::make_unique<AdvanceDiffData>(
-        finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar,
-        m_use_soret, m_nAux, is_initialization);
-      calcDivU(
-        is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime,
-        diffData);
+      calcInitDivU(dtInit);
     }
     initialProjection();
 
@@ -545,18 +530,7 @@ PeleLM::projectInitSolution()
         copyStateOldToNew();
       }
       if (m_has_divu != 0) {
-        constexpr int is_initialization = 1;    // Yes we are
-        constexpr int computeDiffusionTerm = 1; // Needed here
-        constexpr int do_avgDown = 1;           // Always
-
-        // Light version of the diffusion data container
-        std::unique_ptr<AdvanceDiffData> diffData;
-        diffData = std::make_unique<AdvanceDiffData>(
-          finest_level, grids, dmap, m_factory, m_nGrowAdv, m_use_wbar,
-          m_use_soret, m_nAux, is_initialization);
-        calcDivU(
-          is_initialization, computeDiffusionTerm, do_avgDown, AmrNewTime,
-          diffData);
+        calcInitDivU(m_dt);
       }
       initialProjection();
     }

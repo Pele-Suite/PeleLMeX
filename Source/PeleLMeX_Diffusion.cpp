@@ -3,11 +3,9 @@
 #include <PeleLMeX_Utils.H>
 #include <PeleLMeX_K.H>
 #include <PeleLMeX_DiffusionOp.H>
-#include <AMReX_PlotFileUtil.H>
 #include <memory>
 
 #ifdef AMREX_USE_EB
-#include <AMReX_EB_utils.H>
 #include <AMReX_EBFArrayBox.H>
 #endif
 
@@ -23,10 +21,13 @@ PeleLM::getDiffusionOp()
 DiffusionOp*
 PeleLM::getMCDiffusionOp(const int ncomp)
 {
-  if (!m_mcdiffusion_op || m_mcdiffusion_op->m_ncomp != ncomp) {
-    m_mcdiffusion_op = std::make_unique<DiffusionOp>(this, ncomp);
+  // One operator per size: the species and auxiliary solves alternate, and
+  // a single cached operator was rebuilt at each switch
+  auto& op = m_mcdiffusion_op[ncomp];
+  if (!op) {
+    op = std::make_unique<DiffusionOp>(this, ncomp);
   }
-  return m_mcdiffusion_op.get();
+  return op.get();
 }
 
 DiffusionTensorOp*
@@ -865,9 +866,10 @@ PeleLM::addWbarTerm(
     const auto& ba = grids[lev];
     const auto& factory = Factory(lev);
     for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+      // Wbar is one field: computeGradient fills component 0 only
       gradWbar[lev][idim].define(
         amrex::convert(ba, amrex::IntVect::TheDimensionVector(idim)), dmap[lev],
-        NUM_SPECIES, nGrow, amrex::MFInfo(), factory);
+        1, nGrow, amrex::MFInfo(), factory);
       gradWbar[lev][idim].setVal(0.0);
     }
   }
@@ -1982,17 +1984,10 @@ PeleLM::getScalarDiffForce(
       });
   }
   amrex::Gpu::streamSynchronize();
-
-  // Fill forcing ghost cells
-  if (advData->Forcing[0].nGrow() > 0) {
-    fillpatch_forces(
-      m_cur_time, GetVecOfPtrs(advData->Forcing), advData->Forcing[0].nGrow());
-  }
-  if (m_nAux > 0 && advData->Forcing_aux[0].nGrow() > 0) {
-    fillpatch_forces(
-      m_cur_time, GetVecOfPtrs(advData->Forcing_aux),
-      advData->Forcing_aux[0].nGrow());
-  }
+  // The forcing ghost cells are not filled: the diffusion solves, updates
+  // and chemistry read valid cells only (the advection forcing, which the
+  // Godunov predictor reads in ghost cells, is rebuilt and filled by
+  // getScalarAdvForce)
 }
 
 void
@@ -2049,10 +2044,14 @@ PeleLM::diffuseVelocity()
       GetVecOfPtrs(getVelocityVect(AmrNewTime)), {},
       GetVecOfConstPtrs(getViscosityVect(AmrNewTime)), bcRec[0], dt_lcl);
   } else {
+    // ext_rho_implicit: the implicit half of the -u extrho source,
+    // rho^{n+1/2} + 0.5 dt extrho in the A coefficient
     getDiffusionTensorOp()->diffuse_velocity(
       GetVecOfPtrs(getVelocityVect(AmrNewTime)),
       GetVecOfConstPtrs(getDensityVect(AmrHalfTime)),
-      GetVecOfConstPtrs(getViscosityVect(AmrNewTime)), bcRec[0], dt_lcl);
+      GetVecOfConstPtrs(getViscosityVect(AmrNewTime)), bcRec[0], dt_lcl,
+      m_ext_rho_implicit ? GetVecOfConstPtrs(m_extSource)
+                         : amrex::Vector<amrex::MultiFab const*>{});
   }
 }
 

@@ -3,6 +3,9 @@
 
 // PeleLMeX includes
 #include <limits>
+#include <map>
+#include <tuple>
+#include <utility>
 
 #include "PeleLMeX_UserKeys.H"
 #include "PeleLMeX_Index.H"
@@ -30,7 +33,6 @@
 #include <PelePhysics.H>
 #include <PMFData.H>
 #include <PltFileManager.H>
-#include <turbinflow.H>
 #include <ReactorBase.H>
 #include <TurbForcing.H>
 #include <Utilities.H>
@@ -61,6 +63,10 @@ class SootModel;
 #endif
 
 const std::string PrettyLine = " " + std::string(78, '=') + "\n";
+
+namespace pele::physics::turbinflow {
+struct TurbInflow;
+} // namespace pele::physics::turbinflow
 
 class PeleLM : public amrex::AmrCore
 {
@@ -137,6 +143,7 @@ public:
 
   // ReadParameters
   void readParameters();
+  void setupExtSourcesSDC();
 
   // ReadIOParameters
   void readIOParameters();
@@ -195,7 +202,8 @@ public:
       const int a_nAux,
       const int a_nGrowState,
       const int a_use_soret,
-      const int a_do_les);
+      const int a_do_les,
+      const LevelData* a_shareDiffusivity = nullptr);
 
     // cell-centered state multifabs
     amrex::MultiFab
@@ -213,7 +221,10 @@ public:
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
       visc_turb_fc; // Turbulent Viscosity (dim:)
     amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>
-      lambda_turb_fc;            // Turbulent thermal conductivity (dim:)
+      lambda_turb_fc; // Turbulent thermal conductivity (dim:)
+    // Diffusivities. The old-time level data aliases the new-time ones (see
+    // a_shareDiffusivity): the old-time values are read only at the start
+    // of a step, before calcDiffusivity(AmrNewTime) would overwrite them
     amrex::MultiFab diff_cc;     // Diffusivity (dim:NUM_SPECIES+2)
     amrex::MultiFab diff_aux_cc; // Diffusivity of auxiliaries (dim:m_nAux)
 #ifdef PELE_USE_PLASMA
@@ -254,11 +265,14 @@ public:
       const amrex::Vector<amrex::DistributionMapping>& dm,
       const amrex::Vector<std::unique_ptr<amrex::FabFactory<amrex::FArrayBox>>>&
         factory,
-      const int a_nGrowAdv,
       const int a_use_wbar,
       const int a_use_soret,
       const int a_nAux,
-      const int is_init = 0);
+      const int is_init = 0,
+      const bool a_ext_sources_SDC = false,
+      const int a_nGrowExt = 0);
+    // The diffusion terms have no ghost cells: they are computed and read on
+    // valid cells only
     amrex::Vector<amrex::MultiFab> Dn;   // Diffusion term t^n
     amrex::Vector<amrex::MultiFab> Dnp1; // Diffusion term t^(n+1,k)
     amrex::Vector<amrex::MultiFab> Dhat; // Diffusion term t^(n+1,k+1)
@@ -275,6 +289,12 @@ public:
     amrex::Vector<amrex::MultiFab> DT; // Diffusion term of T (soret flux)
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
       soret_fluxes; // Soret flux correction
+
+    // ext_sources_SDC only: external sources at t^n and t^(n+1,k), and the
+    // part of S^n held frozen over the step (spray, soot, radiation)
+    amrex::Vector<amrex::MultiFab> extSrc_n;
+    amrex::Vector<amrex::MultiFab> extSrc_np1;
+    amrex::Vector<amrex::MultiFab> extSrc_frozen;
   };
   /**
    * \brief Advance function data container for advection term
@@ -900,16 +920,41 @@ public:
     const amrex::Vector<amrex::MultiFab*>& a_divTau,
     const amrex::Vector<amrex::MultiFab*>& a_velForce,
     const int nGrowForce,
-    const int add_gradP);
+    const int add_gradP,
+    const amrex::Real a_extRhoExplicit = 1.0);
 
   void getVelForces(
     const PeleLM::TimeStamp a_time,
     const int lev,
     amrex::MultiFab* a_divTau,
     amrex::MultiFab* a_velForce,
-    const int add_gradP);
+    const int add_gradP,
+    const amrex::Real a_extRhoExplicit = 1.0);
 
-  void addSpark(const PeleLM::TimeStamp a_time);
+  //! Add the spark power at the time of \p a_time (a point value: the
+  //! scalar update takes 0.5 (S^n + S^{n+1}) with ext_sources_SDC).
+  //! An energy input is a fixed power density; a temperature input heats at
+  //! a fixed rate per unit mass, so its power density follows the density.
+  //! The t^n call of a regular step (\p a_is_initIter == 0) also freezes the
+  //! enthalpy rise of a temperature input and accumulates the
+  //! deposited-energy diagnostic.
+  void addSpark(const PeleLM::TimeStamp a_time, const int a_is_initIter = 0);
+
+  //! Freeze the spark ramp widths and shorten \p a_dt so a step lands on
+  //! each end of the linear power ramps.
+  amrex::Real limitDtForSparks(amrex::Real a_dt);
+
+  //! Spark \p n's ramp half-width: frozen, else from its inputs and \p a_dt.
+  [[nodiscard]] amrex::Real sparkTau(int n, amrex::Real a_dt) const;
+
+  //! Spark \p n's inputs that its run-time state is derived from.
+  [[nodiscard]] amrex::Vector<amrex::Real> sparkInputs(int n) const;
+
+  //! Spark state derived during the run (enthalpy rise, ramp half-width,
+  //! start, deposited energy) in <checkpoint>/Sparks, so a restart during a
+  //! spark keeps it; restored only if the spark's inputs are unchanged.
+  void writeSparkCheckpoint(const std::string& a_dir) const;
+  void readSparkCheckpoint(const std::string& a_dir);
 
   void addScalarVarianceSources(const PeleLM::TimeStamp a_time);
 
@@ -976,11 +1021,32 @@ public:
   bool m_user_defined_ext_sources;
   bool m_plot_extSource;
   bool m_ext_sources_SDC;
+  bool m_ext_rho_implicit = false;
   bool m_add_variance_sources;
   void getExternalSources(
     const int is_initIter,
     const PeleLM::TimeStamp a_timestamp_old,
-    const PeleLM::TimeStamp a_timestamp_new);
+    const PeleLM::TimeStamp a_timestamp_new,
+    const std::unique_ptr<AdvanceDiffData>& diffData);
+
+  bool addFrozenExternalSources(
+    const int is_initIter, const PeleLM::TimeStamp a_timestamp);
+
+  // External sources at t^0 into m_extSource, for the initial divU
+  void calcInitDivU(amrex::Real a_dt);
+  void addUserExternalSources(
+    const PeleLM::TimeStamp a_timestamp_eval,
+    const PeleLM::TimeStamp a_timestamp_new,
+    const amrex::Real a_dt);
+
+  void assembleExternalSources(
+    const int is_initIter,
+    const PeleLM::TimeStamp a_timestamp_eval,
+    const PeleLM::TimeStamp a_timestamp_new,
+    const amrex::Vector<amrex::MultiFab>* a_frozen);
+
+  void
+  updateExternalSourcesSDC(const std::unique_ptr<AdvanceDiffData>& diffData);
 
   //-----------------------------------------------------------------------------
   // EOS
@@ -1026,13 +1092,15 @@ public:
    * using the one already precompute and available in diffData
    * \param a_time state time to work with
    * \param diffData container for the diffusion terms
+   * \param a_extSrc external sources at a_time (extRhoY, extRhoH used)
    */
   void calcDivU(
     const int is_init,
     const int computeDiff,
     const int do_avgDown,
     const PeleLM::TimeStamp a_time,
-    const std::unique_ptr<AdvanceDiffData>& diffData);
+    const std::unique_ptr<AdvanceDiffData>& diffData,
+    const amrex::Vector<const amrex::MultiFab*>& a_extSrc);
 
   /**
    * \brief Compute the pressure drift term using RhoRT and
@@ -1131,9 +1199,6 @@ public:
     const amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM>& a_fluxes,
     const amrex::Geometry& a_geom,
     const amrex::Real& a_factor = 1.0);
-  void addUmacFluxes(
-    const std::unique_ptr<AdvanceAdvData>& advData,
-    const amrex::Geometry& a_geom);
   void openTempFile();
   void closeTempFile();
   bool doTemporalsNow() const;
@@ -1956,6 +2021,23 @@ public:
 
   LevelData* getLevelDataPtr(
     const int lev, const PeleLM::TimeStamp a_time, const int useUmac = 0);
+
+  // New and old level data for a level, {new, old}: the old shares the new's
+  // diffusivity storage
+  std::pair<std::unique_ptr<LevelData>, std::unique_ptr<LevelData>>
+  makeLevelData(
+    const amrex::BoxArray& ba,
+    const amrex::DistributionMapping& dm,
+    const amrex::FabFactory<amrex::FArrayBox>& fact) const
+  {
+    auto newData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les));
+    auto oldData = std::make_unique<LevelData>(
+      ba, dm, fact, m_incompressible, m_has_divu, m_nAux, m_nGrowState,
+      m_use_soret, static_cast<int>(m_do_les), newData.get());
+    return {std::move(newData), std::move(oldData)};
+  }
   LevelDataReact* getLevelDataReactPtr(const int lev);
 
   amrex::Real getTime(const int lev, const PeleLM::TimeStamp a_time) const
@@ -2246,7 +2328,7 @@ public:
   std::unique_ptr<pele::physics::reactions::ReactorBase> m_reactor;
 
   // Turbulence injection
-  pele::physics::turbinflow::TurbInflow turb_inflow;
+  std::unique_ptr<pele::physics::turbinflow::TurbInflow> turb_inflow;
   pele::physics::turbforcing::TurbForcing turb_forcing;
 
   // Diagnostics
@@ -2350,6 +2432,30 @@ public:
   amrex::Vector<amrex::Vector<amrex::Real>> m_spark_location;
   amrex::Vector<amrex::Real> m_spark_temp;
   amrex::Vector<amrex::Real> m_spark_radius;
+  // Edge width w: in cells of the finest level holding the spark centre,
+  // or (when width > 0) a fixed physical width [m]
+  amrex::Vector<amrex::Real> m_spark_width_cells;
+  amrex::Vector<amrex::Real> m_spark_width;
+  // Ramp half-width tau of the power switch on and off: a fixed time
+  // ramp_time [s], or ramp_steps x the step size, frozen before the ramp
+  // (m_spark_tau, < 0 until then). m_spark_t0 is the switch-on time: the
+  // input time, later if the ramp would otherwise start before it is frozen
+  amrex::Vector<amrex::Real> m_spark_t0;
+  amrex::Vector<amrex::Real> m_spark_ramp_time;
+  amrex::Vector<amrex::Real> m_spark_ramp_steps;
+  amrex::Vector<amrex::Real> m_spark_tau;
+  // Energy deposited so far (trapezoidal, as the scalar update sees it)
+  amrex::Vector<amrex::Real> m_spark_deposited;
+  // Spark energy (energy input; < 0 for a temperature input)
+  amrex::Vector<amrex::Real> m_spark_energy;
+  // Temperature input: mass-averaged enthalpy rise to the spark temperature
+  // [J/kg], frozen at ignition (< 0 until then), and the power and time of
+  // the last step start, for the deposited energy
+  amrex::Vector<amrex::Real> m_spark_dh;
+  amrex::Vector<amrex::Real> m_spark_last_power;
+  amrex::Vector<amrex::Real> m_spark_last_time;
+  // Under-resolved edge already reported
+  amrex::Vector<int> m_spark_edge_warned;
 
   // DivU ? default ON when not incompressible
   int m_has_divu = 1;
@@ -2515,7 +2621,6 @@ public:
   amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM> m_domainRhoHFlux;
   amrex::Real m_domainRhoHFluxEB = 0.0;
   amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM * NUM_SPECIES> m_domainRhoYFlux;
-  amrex::Array<amrex::Real, 2 * AMREX_SPACEDIM> m_domainUmacFlux;
 
   std::ofstream tmpStateFile;
   std::ofstream tmpExtremasFile;
@@ -2593,7 +2698,8 @@ public:
   //-----------------------------------------------------------------------------
   // Linear Solvers
   std::unique_ptr<DiffusionOp> m_diffusion_op;
-  std::unique_ptr<DiffusionOp> m_mcdiffusion_op;
+  // Multi-component diffusion operators, by number of components
+  std::map<int, std::unique_ptr<DiffusionOp>> m_mcdiffusion_op;
   std::unique_ptr<DiffusionTensorOp> m_diffusionTensor_op;
   std::unique_ptr<Hydro::MacProjector> macproj;
   int m_macProjNeedReset{0};

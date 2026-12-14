@@ -1,9 +1,6 @@
 #include <PeleLMeX_InteriorStretchMap.H>
 
 #include <AMReX.H>
-#include <AMReX_Array4.H>
-#include <AMReX_Gpu.H>
-#include <AMReX_MFIter.H>
 #include <AMReX_ParmParse.H>
 #include <AMReX_Print.H>
 #include <AMReX_REAL.H>

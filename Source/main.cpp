@@ -3,7 +3,7 @@
 // Defined and initialized when in gnumake, but not defined in cmake and
 // initialization done manually
 #ifndef AMREX_USE_SUNDIALS
-#include <AMReX_Sundials.H>
+#include <AMReX_Sundials_Core.H>
 #endif
 
 int

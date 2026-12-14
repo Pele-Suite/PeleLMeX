@@ -6,10 +6,8 @@
 
 #include <AMReX.H>
 #include <AMReX_Geometry.H>
-#include <AMReX_Gpu.H>
 #include <AMReX_IntVect.H>
 #include <AMReX_MultiFab.H>
-#include <AMReX_ParallelDescriptor.H>
 
 #include <memory>
 #include <string>

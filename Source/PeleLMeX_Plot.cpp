@@ -9,8 +9,6 @@
 #include "PelePhysics.H"
 #include <PltFileManager.H>
 #include <AMReX_ParmParse.H>
-#include <PeleLMeX_BCfill.H>
-#include <AMReX_FillPatchUtil.H>
 #include <memory>
 #include <fstream>
 #include <sundials/sundials_version.h>
@@ -25,9 +23,6 @@
 #endif
 #ifdef PELE_USE_MAGMA
 #include <magma_v2.h>
-#endif
-#ifdef AMREX_USE_EB
-#include <AMReX_EBInterpolater.H>
 #endif
 
 #ifdef PELE_USE_SPRAY
@@ -851,6 +846,7 @@ PeleLM::WriteCheckPointFile()
   constexpr bool is_checkpoint = true;
   WriteHeader(checkpointname, is_checkpoint);
   WriteJobInfo(checkpointname);
+  writeSparkCheckpoint(checkpointname);
 
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::VisMF::Write(
@@ -1239,6 +1235,8 @@ PeleLM::ReadCheckPointFile()
       << "Recycling-plane running mean will not be restored from checkpoint.\n";
   }
 
+  readSparkCheckpoint(m_restart_chkfile);
+
   if (m_verbose != 0) {
     amrex::Print() << "Restart complete \n";
   }
@@ -1552,13 +1550,14 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   ldata_p->press.setVal(0.0);
   ldata_p->gp.setVal(0.0);
 
-  ProbParm const* lprobparm = prob_parm_d;
+  // The uses of prob_parm below are on the host: the host copy, not
+  // prob_parm_d
 
   // If m_do_patch_flow_variables is set as true, call user-defined function to
   // patch flow variables
   if (m_do_patch_flow_variables) {
     ProblemSpecificFunctions::patchFlowVariables(
-      geom[a_lev], *lprobparm, ldata_p->state);
+      geom[a_lev], *prob_parm, ldata_p->state);
   }
 
   // Enforce rho and rhoH consistent with temperature and mixture
@@ -1566,7 +1565,7 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
   // sum of Ys = 1 -> use N2 in the following if N2 is present
   auto const& state_ma = ldata_p->state.arrays();
   auto const* leosparm = eos_parms.device_parm();
-  const amrex::Real P_cgs = m2c::P(lprobparm->P_mean);
+  const amrex::Real P_cgs = m2c::P(prob_parm->P_mean);
 
   amrex::ParallelFor(
     ldata_p->state, [state_ma, P_cgs, eosparm = leosparm] AMREX_GPU_DEVICE(
@@ -1577,16 +1576,16 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
       amrex::Array4<amrex::Real> rhoH(state_ma[box_no], RHOH);
       amrex::Array4<amrex::Real> temp(state_ma[box_no], TEMP);
       amrex::Real massfrac[NUM_SPECIES] = {0.0};
-      amrex::Real sumYs = 0.0;
       for (int n = 0; n < NUM_SPECIES; ++n) {
         massfrac[n] = rhoY(i, j, k, n);
+      }
 #ifdef N2_ID
+      amrex::Real sumYs = 0.0;
+      for (int n = 0; n < NUM_SPECIES; ++n) {
         if (n != N2_ID) {
           sumYs += massfrac[n];
         }
-#endif
       }
-#ifdef N2_ID
       massfrac[N2_ID] = 1.0 - sumYs;
 #endif
       // Get density

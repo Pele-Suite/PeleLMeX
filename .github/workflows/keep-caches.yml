@@ -4,8 +4,8 @@ name: KeepCaches
 # an access. PelePhysics' KeepCaches restores, twice a week, each of
 # development's caches that nothing has used for 2 days, so PRs still find
 # them when development has had no push for a while; no build runs, and
-# nothing is saved. The caches are saved by PeleLMeX-CI, unitTest and
-# PeleLMeX_linux runs on development. The ref is the PelePhysics submodule's commit.
+# nothing is saved. The caches are saved by PeleLMeX-CI and PeleLMeX-Nightly
+# runs on development. The ref is the PelePhysics submodule's commit.
 on:
   workflow_dispatch:
   schedule:
@@ -21,14 +21,14 @@ jobs:
       actions: read
       contents: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
+    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@8e9f1fd8cc60a2c84da12dbeccc22d4a55e08c84
   # The hypre install of PeleLMeX-CI's hypre Tests (.github/scripts/install_hypre.sh)
   KeepHypre:
     permissions:
       actions: read
       contents: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@550f64dd34ed034a9abf10c26cf306e2181b9ef7
+    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@8e9f1fd8cc60a2c84da12dbeccc22d4a55e08c84
     with:
       key-prefix: hypre-
       path: ~/.cache/hypre-install

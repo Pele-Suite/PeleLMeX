@@ -370,12 +370,13 @@ PeleLM::velocityProjection(
   //                       code path is exercised uniformly.
   amrex::Vector<std::unique_ptr<amrex::MultiFab>> sigma(finest_level + 1);
   const int sigma_ncomp = m_mesh_mapping ? AMREX_SPACEDIM : 1;
+  // rhoHalf only needed for the low-Mach path; filled once for sigma and the
+  // non-incremental update below
+  amrex::Vector<std::unique_ptr<amrex::MultiFab>> rhoHalf;
+  if (m_incompressible == 0) {
+    rhoHalf = getDensityVect(a_rhoTime);
+  }
   if ((m_incompressible == 0) || m_mesh_mapping) {
-    // rhoHalf only needed for the low-Mach path
-    amrex::Vector<std::unique_ptr<amrex::MultiFab>> rhoHalf;
-    if (m_incompressible == 0) {
-      rhoHalf = getDensityVect(a_rhoTime);
-    }
     for (int lev = 0; lev <= finest_level; ++lev) {
 
       sigma[lev] = std::make_unique<amrex::MultiFab>(
@@ -437,8 +438,6 @@ PeleLM::velocityProjection(
   // only the diagonal 1/fac_i part survives the face-aligned mapping.
   if (incremental == 0) {
     if (m_incompressible == 0) {
-      amrex::Vector<std::unique_ptr<amrex::MultiFab>> rhoHalf =
-        getDensityVect(a_rhoTime);
       for (int lev = 0; lev <= finest_level; ++lev) {
         auto* ldataOld_p = getLevelDataPtr(lev, AmrOldTime);
         auto* ldataNew_p = getLevelDataPtr(lev, AmrNewTime);

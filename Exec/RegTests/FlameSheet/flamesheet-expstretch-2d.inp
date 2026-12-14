@@ -1,8 +1,17 @@
+# Regression test: flamesheet-drm19-2d on a mesh stretched exponentially
+# in y (ExpStretchMap), cells clustered at the inflow, with one AMR level.
 #---------------------- DOMAIN DEFINITION ------------------------
 geometry.is_periodic = 1 0                # For each dir, 0: non-perio, 1: periodic
 geometry.coord_sys   = 0                  # 0 => cart, 1 => RZ
 geometry.prob_lo     = 0.0 0.0 0.0        # x_lo y_lo (z_lo)
 geometry.prob_hi     = 0.008 0.032 0.008  # x_hi y_hi (z_hi)
+
+# Exponential stretching in y, clustering cells at the inflow (y_lo), and the
+# mapped-mesh interpolation of the refined level.
+geometry.mesh_mapping   = ExpStretchMap
+ExpStretchMap.direction = 1
+ExpStretchMap.wall_end  = lo
+ExpStretchMap.beta      = 1.0
 
 #---------------------- BC FLAGS ---------------------------------
 # Interior, Inflow, Outflow, Symmetry,
@@ -13,7 +22,7 @@ peleLM.hi_bc = Interior Outflow           # bc in x_hi y_hi (z_hi)
 
 #---------------------- AMR CONTROL ------------------------------
 amr.n_cell          = 16 64 16            # Level 0 number of cells in each direction
-amr.max_level       = 2                   # maximum level number allowed
+amr.max_level       = 1                   # maximum level number allowed
 amr.ref_ratio       = 2 2 2 2             # refinement ratio
 amr.regrid_int      = 5                   # how often to regrid
 amr.n_error_buf     = 1 1 2 2             # number of buffer cells in error est
@@ -89,8 +98,3 @@ amr.yH.field_name    = Y(H)
 #amrex.fpe_trap_invalid = 1
 #amrex.fpe_trap_zero = 1
 #amrex.fpe_trap_overflow = 1
-
-# I_R extrapolation for the first SDC iteration (history warm-up, limiter,
-# per-box switch-off, reset on regrid and restart)
-peleLM.IR_extrapolation = 3
-peleLM.IR_extrap_boxrel = 0.5
