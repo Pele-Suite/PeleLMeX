@@ -215,6 +215,10 @@ PrecondOp::getDiffOpDiagonal(int lev, amrex::MultiFab& a_diffOpDiag)
   a_diffOpDiag.setVal(1.0);
   m_diff->normalize(lev, 0, a_diffOpDiag);
   a_diffOpDiag.invert(1.0, 0);
+  // In RZ that is the diagonal of the r-weighted operator, r D. The Schur
+  // complement wants D itself: the Stilda operator applies r to its own
+  // coefficients
+  m_diff->unapplyMetricTerm(lev, 0, a_diffOpDiag);
 }
 
 void
