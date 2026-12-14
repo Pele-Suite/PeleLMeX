@@ -5,7 +5,8 @@
 #endif
 
 void
-PeleLM::advanceChemistry(const std::unique_ptr<AdvanceAdvData>& advData)
+PeleLM::advanceChemistry(
+  const std::unique_ptr<AdvanceAdvData>& advData, bool a_check_negY)
 {
   BL_PROFILE("PeleLMeX::advanceChemistry()");
 
@@ -21,7 +22,7 @@ PeleLM::advanceChemistry(const std::unique_ptr<AdvanceAdvData>& advData)
         advanceChemistry(lev, m_dt, advData->Forcing[lev]);
       }
     }
-    if (m_max_step_retries > 0 && checkChemistryFailure(lev)) {
+    if (m_max_step_retries > 0 && checkChemistryFailure(lev, a_check_negY)) {
       m_step_failed = true;
       return;
     }
@@ -109,12 +110,15 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
         if (masked && msk(i, j, k) == 0) {
           return;
         }
-        amrex::Real rho = 0.0;
         amrex::Real ymin = 0.0;
+#ifndef USE_MANIFOLD_EOS
+        // (The manifold variables are not mass fractions: no min Y there)
+        amrex::Real rho = 0.0;
         pele::physics::PhysicsType::eos_type::RY2R(rY.cellData(i, j, k), rho);
         for (int n = 0; n < NUM_SPECIES; ++n) {
           ymin = amrex::min(ymin, rY(i, j, k, n) / rho);
         }
+#endif
         const bool cv = fc(i, j, k) < 0.0;
         const bool ny = negY > 0.0 && ymin < -negY;
         if (!cv && !ny) {
@@ -122,7 +126,8 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
         }
         ncvode += cv ? 1 : 0;
         // Worse: a clearly negative mass fraction, then the lower one, then
-        // the hotter cell
+        // the hotter cell (only the hotter cell with the manifold EOS, where
+        // ymin and negY are 0)
         const bool w_neg = found && w_ymin < -negY;
         const bool c_neg = ymin < -negY;
         bool worse = !found;
@@ -146,8 +151,11 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
     }
     if (found) {
       amrex::AllPrint() << "CHEMFAIL " << (w_cvode ? "cvode" : "negY")
-                        << " min Y " << w_ymin << " lev " << lev << " SDC iter "
-                        << m_sdcIter << " cell " << w_iv << " at ("
+#ifndef USE_MANIFOLD_EOS
+                        << " min Y " << w_ymin
+#endif
+                        << " lev " << lev << " SDC iter " << m_sdcIter
+                        << " cell " << w_iv << " at ("
                         << AMREX_D_TERM(
                              m_map_eval.x_phys_cc(0, w_iv[0], gd),
                              << ", " << m_map_eval.x_phys_cc(1, w_iv[1], gd),

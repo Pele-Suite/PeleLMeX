@@ -11,6 +11,7 @@ PeleLM::Evolve()
   int plt_justDidIt = 0;
   int chk_justDidIt = 0;
   bool nans_in_solution = false;
+  bool stop_on_min_dt = false;
 
   while (!do_not_evolve) {
 
@@ -106,14 +107,17 @@ PeleLM::Evolve()
       }
     }
     nans_in_solution = checkForNaNs();
+    const bool reached_end =
+      (m_max_step >= 0 && m_nstep >= m_max_step) ||
+      (m_stop_time >= 0.0 && m_cur_time >= m_stop_time - 1.0e-12 * m_dt);
+    // (A last step clamped to reach stop_time can be below min_dt)
+    stop_on_min_dt = !reached_end && (m_dt < m_min_dt);
     do_not_evolve =
-      ((m_max_step >= 0 && m_nstep >= m_max_step) ||
-       (m_stop_time >= 0.0 && m_cur_time >= m_stop_time - 1.0e-12 * m_dt) ||
-       (m_dt < m_min_dt) || over_max_wall_time || dump_and_stop ||
+      (reached_end || stop_on_min_dt || over_max_wall_time || dump_and_stop ||
        nans_in_solution);
   }
 
-  if (m_dt < m_min_dt) {
+  if (stop_on_min_dt) {
     amrex::Print() << "\n WARNING: stopping, dt " << m_dt
                    << " is below amr.min_dt " << m_min_dt << "\n";
   }
@@ -283,15 +287,22 @@ PeleLM::advanceWithRetries()
   // Data a failed step changes that Advance does not set again from the
   // t^n state: the reaction term (I_R, the SDC forcing of the first
   // iteration) and the dt history used by computeDt.
+  // The backup is kept between steps and reallocated only when the grids
+  // change.
   const bool react = (m_incompressible == 0 && m_do_react != 0);
-  amrex::Vector<std::unique_ptr<amrex::MultiFab>> IR_save(finest_level + 1);
   if (react) {
+    m_IR_save.resize(finest_level + 1);
     for (int lev = 0; lev <= finest_level; ++lev) {
       const auto& IR = getLevelDataReactPtr(lev)->I_R;
-      IR_save[lev] = std::make_unique<amrex::MultiFab>(
-        IR.boxArray(), IR.DistributionMap(), IR.nComp(), IR.nGrowVect());
-      amrex::MultiFab::Copy(
-        *IR_save[lev], IR, 0, 0, IR.nComp(), IR.nGrowVect());
+      auto& save = m_IR_save[lev];
+      if (
+        !save || save->boxArray() != IR.boxArray() ||
+        save->DistributionMap() != IR.DistributionMap() ||
+        save->nComp() != IR.nComp() || save->nGrowVect() != IR.nGrowVect()) {
+        save = std::make_unique<amrex::MultiFab>(
+          IR.boxArray(), IR.DistributionMap(), IR.nComp(), IR.nGrowVect());
+      }
+      amrex::MultiFab::Copy(*save, IR, 0, 0, IR.nComp(), IR.nGrowVect());
     }
   }
   const amrex::Real dt_save = m_dt;
@@ -320,7 +331,7 @@ PeleLM::advanceWithRetries()
       if (react) {
         auto& IR = getLevelDataReactPtr(lev)->I_R;
         amrex::MultiFab::Copy(
-          IR, *IR_save[lev], 0, 0, IR.nComp(), IR.nGrowVect());
+          IR, *m_IR_save[lev], 0, 0, IR.nComp(), IR.nGrowVect());
       }
     }
     m_dt = dt_save; // computeDt stores it as the previous dt

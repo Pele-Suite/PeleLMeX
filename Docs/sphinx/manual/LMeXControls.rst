@@ -304,14 +304,19 @@ fails in a cell (``cvode.abort_on_failure`` is then set to ``0`` unless given,
 so that CVODE flags the cell instead of aborting the run) or if a mass fraction
 is below ``-peleLM.step_reject_negY`` after the integration (not checked with
 the manifold EOS, whose variables are not mass fractions).  Cells covered by a
-finer level are not checked, and a CVODE failure during the initial projection
-stops the run.  The failed cells
+finer level are not checked.  During the initial projection and the initial
+iterations only CVODE failures are checked, and one stops the run.  Only
+``ReactorCvode`` flags failed cells: with another ``peleLM.chem_integrator``
+only the negative mass fraction test applies (a warning says so).  The failed
+cells
 are reported (``CHEMFAIL`` lines), the state goes back to the start of the step
 and the step is redone with ``dt * peleLM.step_retry_factor``.  After
 ``max_step_retries`` failed retries the run aborts.  The following steps grow dt
 back by ``amr.dt_change_max`` per step (with ``amr.fixed_dt``, the next step
 returns to it).  The retried step does not use ``IR_extrapolation`` (its history
-restarts).  Not available with sprays or plasma.
+restarts).  Not available with plasma, or with spray particles
+(``peleLM.do_spray_particles = 1``; a spray build can use it with spray
+particles off).
 
 The first SDC iteration uses the previous step's time-averaged reaction rate
 ``I_R`` as the reaction forcing of advection and diffusion; later iterations

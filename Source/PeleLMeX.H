@@ -818,7 +818,8 @@ public:
    * the advection/diffusion component of the advance function in the SDC
    * context
    */
-  void advanceChemistry(const std::unique_ptr<AdvanceAdvData>& advData);
+  void advanceChemistry(
+    const std::unique_ptr<AdvanceAdvData>& advData, bool a_check_negY = true);
 
   /**
    * \brief Performing the chemistry integration on a given level, for a fixed
@@ -1754,7 +1755,8 @@ public:
   void oneSDC(
     const int sdcIter,
     const std::unique_ptr<AdvanceAdvData>& advData,
-    const std::unique_ptr<AdvanceDiffData>& diffData);
+    const std::unique_ptr<AdvanceDiffData>& diffData,
+    const int is_initIter = 0);
 
   bool checkForNaNs();
   void copyTransportOldToNew();
@@ -2434,6 +2436,8 @@ public:
   amrex::Real m_step_reject_negY = 1.0e-3;
   bool m_step_failed = false;
   amrex::Real m_dt_retry = -1.0;
+  // Step retry: I_R at t^n, kept between steps (reallocated on a regrid)
+  amrex::Vector<std::unique_ptr<amrex::MultiFab>> m_IR_save;
   bool checkChemistryFailure(int lev, bool a_check_negY = true);
   void advanceWithRetries();
   // Reaction forcing of the first SDC iteration (see extrapolateIR):
