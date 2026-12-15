@@ -715,13 +715,18 @@ PeleLM::doNodalProject(
     }
   }
 
-  // Setup NodalProjector.  With nodal_proj.use_mlhypre the projector is
-  // kept across projections: its composite solver (and solver setup, see
-  // nodal_proj.mlhypre_reuse_setup) is reused and its matrix updated in place
-  // from the current sigma, so sigma is always a MultiFab then.  Otherwise it
-  // is built per projection.
+  // Setup NodalProjector.  It is kept across projections, on the same grids,
+  // when sigma is a MultiFab (low Mach, mesh mapping): the operator's
+  // multigrid hierarchy, masks and EB data and the MLMG are reused, and
+  // project() hands the operator the current sigma, which rebuilds its
+  // coefficients and stencil.  With nodal_proj.use_mlhypre it is always kept:
+  // its composite solver (and solver setup, see nodal_proj.mlhypre_reuse_setup)
+  // is reused and its matrix updated in place from the current sigma, so
+  // sigma is always a MultiFab then.  A constant sigma (incompressible,
+  // without hypre) builds a projector per projection, whose constant-sigma
+  // kernels are cheaper.
   const bool const_sigma = (m_incompressible != 0) && !m_mesh_mapping;
-  const bool keep_projector = (m_nodal_use_mlhypre != 0);
+  const bool keep_projector = (m_nodal_use_mlhypre != 0) || !const_sigma;
   std::unique_ptr<Hydro::NodalProjector> local_projector;
   amrex::Vector<amrex::MultiFab> const_sigma_mf;
   Hydro::NodalProjector* nodal_projector = nullptr;
@@ -775,6 +780,13 @@ PeleLM::doNodalProject(
       m_nodalproj->setVelocity(a_vel);
       m_nodalproj->setSigma(sigma_ptrs);
       m_nodalproj->setSourceTerms(rhs_cc, rhs_nd);
+      // MLMG starts from phi: from zero, as a new projector does (the
+      // composite hypre solver keeps the previous phi as its initial guess)
+      if (m_nodal_use_mlhypre == 0) {
+        for (auto* phi : m_nodalproj->getPhi()) {
+          phi->setVal(0.0);
+        }
+      }
     }
     nodal_projector = m_nodalproj.get();
   }
