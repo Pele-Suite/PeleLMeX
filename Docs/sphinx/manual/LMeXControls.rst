@@ -83,6 +83,12 @@ Grid/AMR parameters
 
     peleLM.max_grid_size_chem = 32         # [OPT, DEF="None"] Max box size for the Chemistry BoxArray
 
+.. _ssec:refRatio:
+
+Each ``amr.ref_ratio`` entry must be 2 or 4, the same in every direction. With
+embedded boundaries, and in RZ (``geometry.coord_sys = 1``), only 2 is supported
+for now.
+
 Load balancing
 --------------
 
