@@ -1,4 +1,5 @@
 #include <limits>
+#include <sstream>
 #include <string>
 #include <AMReX_Algorithm.H>
 #include <AMReX_ParmParse.H>
@@ -1219,6 +1220,31 @@ void
 PeleLM::checkSetupParams()
 {
   BL_PROFILE("PeleLMeX::checkSetupParams()");
+
+  // Refinement ratios: 2 or 4 (AMReX's nodal solver), the same in every
+  // direction.  Only 2 with EB (MLNodeLaplacian::compRHS below cut cells)
+  // and in RZ (FaceDivFree interpolation).
+  std::string only2;
+  if (geom[0].IsRZ()) {
+    only2 = "in RZ";
+  }
+#ifdef AMREX_USE_EB
+  only2 = "with embedded boundaries";
+#endif
+  for (int lev = 0; lev < max_level; ++lev) {
+    const amrex::IntVect& rr = refRatio(lev);
+    const int r = rr[0];
+    if (rr != r || (r != 2 && (r != 4 || !only2.empty()))) {
+      std::ostringstream msg;
+      msg << "amr.ref_ratio: level " << lev << " has " << rr
+          << "; PeleLMeX supports "
+          << (only2.empty()
+                ? "refinement ratios of 2 or 4, the same in every direction"
+                : "a refinement ratio of 2 only " + only2);
+      amrex::Abort(msg.str());
+    }
+  }
+
   // Ensure unsupported physics is not used with manifiold models
   if (pele::physics::PhysicsType::eos_type::identifier() == "Manifold") {
     if (m_closed_chamber != 0) {
