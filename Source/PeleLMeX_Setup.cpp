@@ -1,4 +1,5 @@
 #include <limits>
+#include <sstream>
 #include <string>
 #include <AMReX_Algorithm.H>
 #include <AMReX_ParmParse.H>
@@ -1203,6 +1204,31 @@ void
 PeleLM::checkSetupParams()
 {
   BL_PROFILE("PeleLMeX::checkSetupParams()");
+
+  // Refinement ratios: the nodal projection takes 2 or 4, the same in every
+  // direction.  With EB, AMReX's nodal RHS needs 2 below any level with cut
+  // cells (MLNodeLaplacian::compRHS), so EB runs keep to 2 for now.
+  for (int lev = 0; lev < max_level; ++lev) {
+    const amrex::IntVect& rr = refRatio(lev);
+    const bool isotropic = (rr == amrex::IntVect(rr[0]));
+    if (!isotropic || (rr[0] != 2 && rr[0] != 4)) {
+      std::ostringstream msg;
+      msg << "amr.ref_ratio: level " << lev << " has " << rr
+          << "; PeleLMeX supports refinement ratios of 2 or 4, the same in "
+             "every direction";
+      amrex::Abort(msg.str());
+    }
+#ifdef AMREX_USE_EB
+    if (rr[0] != 2) {
+      amrex::Abort(
+        "amr.ref_ratio: level " + std::to_string(lev) + " has " +
+        std::to_string(rr[0]) +
+        "; with embedded boundaries PeleLMeX supports a refinement ratio "
+        "of 2 only");
+    }
+#endif
+  }
+
   // Ensure unsupported physics is not used with manifiold models
   if (pele::physics::PhysicsType::eos_type::identifier() == "Manifold") {
     if (m_closed_chamber != 0) {
