@@ -2356,6 +2356,7 @@ public:
   std::unique_ptr<pele::physics::turbinflow::TurbInflow> turb_inflow;
 
   // State inflow (temperature/species from the turbinflow files)
+  int m_turbinflow_state = 0; //!< peleLM.turbinflow_state: read the scalars
   int m_do_state_inflow = 0;
   StateInflowMap m_state_inflow_h;
   amrex::Gpu::DeviceVector<StateInflowMap> m_state_inflow_d;

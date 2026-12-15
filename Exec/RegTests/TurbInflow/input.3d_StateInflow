@@ -40,6 +40,7 @@ turbinflow.lowZ.verbose        = 1
 #--------------------REFINEMENT CONTROL------------------------
 peleLM.v = 1
 peleLM.incompressible = 0
+peleLM.turbinflow_state = 1               # temp, Y(...) from the file's scalars
 peleLM.sdc_iterMax = 1
 peleLM.floor_species = 0
 peleLM.num_divu_iter = 1

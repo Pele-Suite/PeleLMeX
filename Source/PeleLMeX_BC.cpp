@@ -1328,16 +1328,20 @@ PeleLM::addTurbInflowToBox(
 void
 PeleLM::initStateInflow()
 {
-  if (!turb_inflow->is_initialized() || !turb_inflow->has_scalars()) {
+  if (m_turbinflow_state == 0) {
     return;
   }
   if (AMREX_SPACEDIM != 3) {
-    amrex::Abort("turbinflow scalar fields (state inflow) are 3D only");
+    amrex::Abort("peleLM.turbinflow_state (state inflow) is 3D only");
   }
   if (m_incompressible != 0) {
     amrex::Abort(
-      "turbinflow scalar fields (state inflow) require a reacting run, not "
+      "peleLM.turbinflow_state (state inflow) requires a reacting run, not "
       "peleLM.incompressible");
+  }
+  if (!turb_inflow->is_initialized() || !turb_inflow->has_scalars()) {
+    amrex::Abort(
+      "peleLM.turbinflow_state = 1, but no turbinflow file has scalar fields");
   }
 
   amrex::Vector<std::string> spec_names;
@@ -1406,11 +1410,14 @@ PeleLM::initStateInflow()
       }
     }
   }
-  if (m_do_state_inflow != 0) {
-    m_state_inflow_d.resize(1);
-    amrex::Gpu::htod_memcpy(
-      m_state_inflow_d.data(), &m_state_inflow_h, sizeof(StateInflowMap));
+  if (m_do_state_inflow == 0) {
+    amrex::Abort(
+      "peleLM.turbinflow_state = 1, but no turbinflow file has a temp or "
+      "Y(<species>) field");
   }
+  m_state_inflow_d.resize(1);
+  amrex::Gpu::htod_memcpy(
+    m_state_inflow_d.data(), &m_state_inflow_h, sizeof(StateInflowMap));
 }
 
 void

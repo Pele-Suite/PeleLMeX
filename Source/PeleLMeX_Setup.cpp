@@ -248,7 +248,7 @@ PeleLM::Setup()
 
   // Initialize turbulence injection
   // The scalar fields (state inflow) are only read when asked for
-  turb_inflow->init(Geom(0), /*load_scalars=*/true);
+  turb_inflow->init(Geom(0), /*load_scalars=*/m_turbinflow_state != 0);
   initStateInflow();
   if (m_do_turbulent_forcing) {
     turb_forcing.init(Geom(0).data());
@@ -906,6 +906,8 @@ PeleLM::readParameters()
   // Turbulent Forcing
   // -----------------------------------------
   pp.query("do_turbulent_forcing", m_do_turbulent_forcing);
+  // Impose temp/Y(...) from the turbinflow files' scalar fields
+  pp.query("turbinflow_state", m_turbinflow_state);
   // Add turbulent velocity from an existing plotfile
   pp.query("velocity_plotfile", m_velocity_plotfile);
   pp.query("velocity_plotfile_scale", m_velocity_plotfile_scale);

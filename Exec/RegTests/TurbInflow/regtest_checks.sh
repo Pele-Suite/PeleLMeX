@@ -18,7 +18,11 @@
 #               (PeriodicCases: a convected vortex)
 #   state       temperature and species from the scalar fields of a turbulence
 #               file (TurbTEST plus analytic fields), on a uniform and on a
-#               tanh-mapped mesh, against the fields at the physical positions
+#               tanh-mapped mesh, against the fields at the physical positions;
+#               with walls in x and a file non-periodic in x whose end is
+#               within half a file cell of the corner ghost cells (which state
+#               inflow, like the velocity, does not sample); and with
+#               peleLM.turbinflow_state off, where bcnormal's state is kept
 #
 # Usage: regtest_checks.sh <test> <PeleLMeX-TurbInflow> <PeleLMeX-PeriodicCases>
 # <PeleTurb> <fcompare>, the executables as arguments so that CI's ctest_targets.py
@@ -109,8 +113,11 @@ covo)
     amrex.abort_on_unused_inputs=0
   ;;
 state)
-  rm -rf TurbState ghostState_* ghostStateMap_*
+  rm -rf TurbState TurbStateNPx ghostState_* ghostStateMap_* ghostStateWall_* \
+    ghostStateOff_*
   "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST TurbState
+  "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST \
+    TurbStateNPx --nonperiodic-x
   ${RUN} "input.3d_StateInflow" ${OPTS}
   "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostState_
   ${RUN} "input.3d_StateInflow" ${OPTS} \
@@ -118,6 +125,22 @@ state)
     peleLM.ghostPlane.file=ghostStateMap_
   "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateMap_ --map tanh \
     --beta 2.0
+  # Walls in x, the domain inside the file: the low corner ghost cells lie a
+  # quarter of a cell from the file's end (prob_lo x = 0.75 dx).  A file
+  # non-periodic in x needs linear interpolation
+  ${RUN} "input.3d_StateInflow" ${OPTS} turbinflow.lowZ.turb_file=TurbStateNPx \
+    turbinflow.lowZ.interp_type=linear \
+    "geometry.is_periodic=0 1 0" "geometry.prob_lo=0.000234375 0.0 0.0" \
+    "geometry.prob_hi=0.007734375 0.01 0.01" "amr.n_cell=24 32 32" \
+    "peleLM.lo_bc=SlipWallAdiab Interior Inflow" \
+    "peleLM.hi_bc=SlipWallAdiab Interior Outflow" \
+    peleLM.ghostPlane.file=ghostStateWall_
+  # Linear interpolation: (dx^2/8) f'' of the fields, ~2e-3 here
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateWall_ --tol 3e-3
+  # State inflow off: the file's scalars are not read, bcnormal's state stays
+  ${RUN} "input.3d_StateInflow" ${OPTS} peleLM.turbinflow_state=0 \
+    peleLM.ghostPlane.file=ghostStateOff_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" unset ghostStateOff_
   ;;
 *)
   echo "regtest_checks.sh: unknown test '$1'" >&2

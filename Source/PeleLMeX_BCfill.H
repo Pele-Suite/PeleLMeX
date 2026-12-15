@@ -62,15 +62,19 @@ pelelm_bc_face_x(
 /**
  * \brief Impose the sampled state of the (\p idir, \p sgn) face on s_ext.
  *
- * Called by the ext_dir fill functors right after bcnormal, with the same
- * physical face coordinates \p x.  \p sgn = +1 is the low side.  No-op when
- * there are no samplers (no state inflow, or a box away from its faces), the
- * face has no state inflow, or \p x lies outside the file: the bcnormal
- * values are then kept.
+ * Called by the ext_dir fill functors right after bcnormal, for ghost cell
+ * \p iv with the same physical face coordinates \p x.  \p sgn = +1 is the
+ * low side.  No-op when there are no samplers (no state inflow, or a box away
+ * from its faces), the face has no state inflow, \p iv is beyond the domain
+ * in a non-periodic transverse direction (as for the injected velocity), \p x
+ * lies outside the file, or the composition is unset (no species from the
+ * file, none from bcnormal): the bcnormal values are then kept.
  */
 AMREX_GPU_DEVICE AMREX_FORCE_INLINE void
 applyStateInflow(
   const StateInflowData& a_sid,
+  amrex::IntVect const& iv,
+  amrex::GeometryData const& geom,
   const amrex::Real x[AMREX_SPACEDIM],
   const int idir,
   const int sgn,
@@ -84,6 +88,14 @@ applyStateInflow(
   const StateInflowFace& face = a_sid.map->face[f];
   if (face.active == 0) {
     return;
+  }
+  const amrex::Box& domain = geom.Domain();
+  for (const int d : {face.tdir1, face.tdir2}) {
+    if (
+      (geom.isPeriodic(d) == 0) &&
+      (iv[d] < domain.smallEnd(d) || iv[d] > domain.bigEnd(d))) {
+      return;
+    }
   }
   const auto& sampler = a_sid.sampler[f];
   // One stencil for all the sampled fields
@@ -119,10 +131,11 @@ applyStateInflow(
     y = amrex::max(y, amrex::Real(0.0));
     sumY += y;
   }
-  if (sumY > 0.0) {
-    for (auto& y : Y) {
-      y /= sumY;
-    }
+  if (sumY <= 0.0) {
+    return; // no composition to impose: keep the bcnormal state
+  }
+  for (auto& y : Y) {
+    y /= sumY;
   }
 
   // EOS in CGS, state in MKS
@@ -140,7 +153,7 @@ applyStateInflow(
   s_ext[RHOH] = rho * h_cgs * amrex::Real(1.0e-4);
   s_ext[TEMP] = T;
 #else
-  amrex::ignore_unused(a_sid, x, idir, sgn, s_ext);
+  amrex::ignore_unused(a_sid, iv, geom, x, idir, sgn, s_ext);
 #endif
 }
 
@@ -232,13 +245,22 @@ private:
   }
 
   //! Physical cell-centre positions along \p d over \p bx, as
-  //! pelelm_bc_face_x computes them for the tangential directions
+  //! pelelm_bc_face_x computes them for the tangential directions.  Cells
+  //! beyond a non-periodic boundary are not sampled (applyStateInflow): they
+  //! take the position of the last cell inside, so that the sampler loads
+  //! only what the domain needs.
   amrex::Vector<amrex::Real> positions(
     const int d, amrex::Box const& bx, amrex::GeometryData const& gd) const
   {
+    const amrex::Box& domain = gd.Domain();
+    const bool periodic = gd.isPeriodic(d) != 0;
     amrex::Vector<amrex::Real> x(bx.length(d));
     for (int i = 0; i < static_cast<int>(x.size()); ++i) {
-      x[i] = x_phys_cc_periodic(m_f.m_map_eval, d, bx.smallEnd(d) + i, gd);
+      int c = bx.smallEnd(d) + i;
+      if (!periodic) {
+        c = amrex::Clamp(c, domain.smallEnd(d), domain.bigEnd(d));
+      }
+      x[i] = x_phys_cc_periodic(m_f.m_map_eval, d, c, gd);
     }
     return x;
   }
@@ -394,7 +416,7 @@ struct PeleLMCCFillExtDirState
 
     // bcnormal() is defined in pelelmex_prob.H in problem directory in /Exec
     T::bcnormal(x, s_in, s_ext, idir, sgn, time, geom, *lprobparm, lpmfdata);
-    applyStateInflow(m_state_inflow, x, idir, sgn, s_ext);
+    applyStateInflow(m_state_inflow, iv, geom, x, idir, sgn, s_ext);
 
     for (int n = 0; n < ncomp; ++n) {
       if (
@@ -591,7 +613,7 @@ struct PeleLMCCFillExtDirSpec
         // /Exec
         T::bcnormal(
           x, s_in, s_ext, idir, sgn, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, x, idir, sgn, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, sgn, s_ext);
 
         for (int k = n; k < NUM_SPECIES; ++k) {
           if (mask[k] == mask[n]) {
@@ -671,7 +693,7 @@ struct PeleLMCCFillExtDirDens
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, x, idir, 1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, 1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
 
@@ -691,7 +713,7 @@ struct PeleLMCCFillExtDirDens
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, x, idir, -1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
       }
@@ -856,7 +878,7 @@ struct PeleLMCCFillExtDirTemp
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, x, idir, 1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, 1, s_ext);
 
         state(iv, dcomp) = s_ext[TEMP];
 
@@ -876,7 +898,7 @@ struct PeleLMCCFillExtDirTemp
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, x, idir, -1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[TEMP];
       }

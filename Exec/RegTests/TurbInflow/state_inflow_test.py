@@ -3,8 +3,10 @@
 
 usage:
   state_inflow_test.py make <velocity_turbfile> <out_turbfile>
+      [--nonperiodic-x]
   state_inflow_test.py check <ghost_plane_prefix> [--map tanh --beta 2.0]
       [--tol 1e-3]
+  state_inflow_test.py unset <ghost_plane_prefix> [--temp 298]
 
 make: copy a periodic (turb_box) turbulence file and append analytic scalar
 fields temp, Y(O2), Y(N2) (SCALARS_V1 trailer).  File transverse node i lies
@@ -19,7 +21,10 @@ check: compare the inflow ghost layers dumped by DiagFramePlane
 (X = turb_scale_loc * x, Z = turb_scale_loc * turb_conv_vel * t), and the
 density with the ideal gas law at 1 atm.  The tolerance covers the quadratic
 interpolation of the file; --map tanh selects the physical positions of a
-tanh-mapped x direction.
+tanh-mapped x direction.  --nonperiodic-x marks the file non-periodic in x,
+so that sampling within half a file cell of its x ends aborts.
+
+unset: the ghost layers keep bcnormal's temperature (state inflow off).
 """
 
 import argparse
@@ -54,10 +59,16 @@ FIELDS = {
 }
 
 
-def make(src, dst):
+def make(src, dst, nonperiodic_x):
     shutil.copytree(src, dst, dirs_exist_ok=True)
     with open(os.path.join(dst, "HDR")) as f:
         hdr = f.read().split("\n")
+    if nonperiodic_x:
+        per = hdr[2].split()
+        per[0] = "0"
+        hdr[2] = " ".join(per)
+        with open(os.path.join(dst, "HDR"), "w") as f:
+            f.write("\n".join(hdr))
     nx, ny, nz = map(int, hdr[0].split())
     lx, ly, lz = map(float, hdr[1].split())
     if hdr[2].split()[2] != "1":
@@ -119,21 +130,41 @@ def check(prefix, mapping, beta, tol):
     return 0 if ok else 1
 
 
+def unset(prefix, t_bc):
+    planes = sorted(glob.glob(prefix + "*"))
+    if not planes:
+        sys.exit("no ghost planes matching " + prefix + "*")
+    err = 0.0
+    for d in planes:
+        hdr, a = load_plane(d)
+        err = max(err, np.abs(a[hdr["names"].index("temp")] - t_bc).max())
+    ok = err <= 1.0e-10 * t_bc
+    print(f"state inflow off: max |temp - {t_bc}| = {err:.3e} "
+          + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("make")
     m.add_argument("src")
     m.add_argument("dst")
+    m.add_argument("--nonperiodic-x", action="store_true")
     c = sub.add_parser("check")
     c.add_argument("prefix")
     c.add_argument("--map", choices=["none", "tanh"], default="none")
     c.add_argument("--beta", type=float, default=2.0)
     c.add_argument("--tol", type=float, default=1.0e-3)
+    u = sub.add_parser("unset")
+    u.add_argument("prefix")
+    u.add_argument("--temp", type=float, default=298.0)
     args = p.parse_args()
     if args.cmd == "make":
-        make(args.src, args.dst)
+        make(args.src, args.dst, args.nonperiodic_x)
         return 0
+    if args.cmd == "unset":
+        return unset(args.prefix, args.temp)
     return check(args.prefix, args.map, args.beta, args.tol)
 
 
