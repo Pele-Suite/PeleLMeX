@@ -66,10 +66,15 @@ PeleLM::calcTurbViscosity(const TimeStamp a_time)
       cp_cc.define(ba, dm, 1, ngrow, amrex::MFInfo(), factory);
       auto const& state_arr = ldata_p->state.const_arrays();
       auto const& cp_arr = cp_cc.arrays();
+      const auto is_covered = coveredBoxes(cp_cc, cp_cc.nGrowVect());
       amrex::ParallelFor(
         cp_cc, cp_cc.nGrowVect(),
-        [state_arr, cp_arr,
-         leosparm] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        [state_arr, cp_arr, leosparm, is_covered] AMREX_GPU_DEVICE(
+          int box_no, int i, int j, int k) noexcept {
+          if (is_covered[box_no] != 0) {
+            cp_arr[box_no](i, j, k) = 0.0;
+            return;
+          }
           getCpmixGivenRYT(
             i, j, k,
             amrex::Array4<amrex::Real const>(state_arr[box_no], DENSITY),
@@ -234,10 +239,19 @@ PeleLM::calcViscosity(const TimeStamp a_time)
       auto const& sma = ldata_p->state.const_arrays();
       auto const& vma = ldata_p->visc_cc.arrays();
 
+      // Fully EB-covered boxes: no transport evaluation. The placeholder
+      // viscosity is positive, as some consumers (soot) divide by it
+      const auto is_covered =
+        coveredBoxes(ldata_p->visc_cc, ldata_p->visc_cc.nGrowVect());
+
       amrex::ParallelFor(
         ldata_p->visc_cc, ldata_p->visc_cc.nGrowVect(),
-        [sma, vma, ltransparm] AMREX_GPU_DEVICE(
+        [sma, vma, ltransparm, is_covered] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k) noexcept {
+          if (is_covered[box_no] != 0) {
+            vma[box_no](i, j, k) = 1.0;
+            return;
+          }
           getVelViscosity(
             i, j, k, amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
             amrex::Array4<amrex::Real>(sma[box_no], TEMP),
@@ -283,15 +297,30 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
     auto const& kma = ldata_p->mob_cc.arrays();
 #endif
 
+    // Fully EB-covered boxes: no transport evaluation, zero coefficients
+    const auto is_covered =
+      coveredBoxes(ldata_p->diff_cc, ldata_p->diff_cc.nGrowVect());
+
     amrex::ParallelFor(
       ldata_p->diff_cc, ldata_p->diff_cc.nGrowVect(),
       [sma, dma, soret_idx, ltransparm, do_fixed_Le, do_fixed_Pr, do_soret,
-       Le_inv, Pr_inv, leosparm
+       Le_inv, Pr_inv, leosparm, is_covered
 #if PELE_USE_PLASMA
        ,
        kma, mwt, zk = zk
 #endif
     ] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          for (int n = 0; n < dma[box_no].nComp(); ++n) {
+            dma[box_no](i, j, k, n) = 0.0;
+          }
+#ifdef PELE_USE_PLASMA
+          for (int n = 0; n < kma[box_no].nComp(); ++n) {
+            kma[box_no](i, j, k, n) = 0.0;
+          }
+#endif
+          return;
+        }
         getTransportCoeff<pele::physics::PhysicsType::eos_type>(
           i, j, k, do_fixed_Le, do_fixed_Pr, do_soret, Le_inv, Pr_inv,
           amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
@@ -336,8 +365,12 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
         auto const& cp_arr = cp_cc.arrays();
         amrex::ParallelFor(
           ldata_p->diff_aux_cc, ldata_p->diff_aux_cc.nGrowVect(),
-          [state_arr, cp_arr, diff_aux_arr, diff_arr, leosparm,
-           n] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+          [state_arr, cp_arr, diff_aux_arr, diff_arr, leosparm, n,
+           is_covered] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              diff_aux_arr[box_no](i, j, k, n) = 0.0;
+              return;
+            }
             getCpmixGivenRYT(
               i, j, k,
               amrex::Array4<amrex::Real const>(state_arr[box_no], DENSITY),

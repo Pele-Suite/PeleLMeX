@@ -68,6 +68,26 @@ namespace pele::physics::turbinflow {
 struct TurbInflow;
 } // namespace pele::physics::turbinflow
 
+// Per-box covered flags from PeleLM::coveredBoxes(): is_covered[box_no] is
+// nonzero for a fully EB-covered box. Without EB, a compile-time 0.
+struct CoveredBoxFlags
+{
+#ifdef AMREX_USE_EB
+  const int* flags = nullptr;
+  [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int
+  operator[](int a_box) const noexcept
+  {
+    return flags[a_box];
+  }
+#else
+  [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr int
+  operator[](int /*a_box*/) const noexcept
+  {
+    return 0;
+  }
+#endif
+};
+
 class PeleLM : public amrex::AmrCore
 {
 
@@ -455,6 +475,56 @@ public:
    *        the mean
    */
   [[nodiscard]] int knapsackMaxBoxes(amrex::Long a_nboxes) const;
+
+  /**
+   * \brief Whether the cells of the MFIter's box, grown by a_ng, are all
+   * EB-covered (never without EB). A face-centered box counts by the cells
+   * it encloses.
+   * \param a_ebref MultiFab built with the level's EB factory, on the
+   * MFIter's BoxArray (any centering) and DistributionMapping
+   * \param a_mfi iterator over a FabArray of that layout
+   * \param a_ng ghost cells the kernel covers
+   */
+  [[nodiscard]] static bool isCoveredBox(
+    const amrex::MultiFab& a_ebref,
+    const amrex::MFIter& a_mfi,
+    const amrex::IntVect& a_ng = amrex::IntVect(0));
+
+  /**
+   * \brief Per-box flags of a MultiFab's local boxes: is_covered[box_no] is
+   * nonzero if that box is entirely EB-covered (see isCoveredBox), for
+   * kernels to skip fully covered boxes. Index it with the box_no of a
+   * MultiFab ParallelFor and capture it by value. The flags are cached per
+   * layout and ghost width until the grids change. Without EB it is a
+   * compile-time 0, so the kernels' checks fold away.
+   * \param a_mf MultiFab the kernel runs over
+   * \param a_ng ghost cells the kernel covers
+   * \param a_ebref MultiFab giving the EB flags when a_mf has no EB
+   * factory: same layout as a_mf
+   */
+  [[nodiscard]] CoveredBoxFlags coveredBoxes(
+    const amrex::MultiFab& a_mf,
+    const amrex::IntVect& a_ng,
+    const amrex::MultiFab* a_ebref = nullptr);
+
+  /**
+   * \brief Drop the cached covered-box flags (on any grid change)
+   */
+  void clearCoveredBoxesCache()
+  {
+#ifdef AMREX_USE_EB
+    m_coveredBoxesCache.clear();
+#endif
+  }
+
+  /**
+   * \brief Set the fully EB-covered boxes of a MultiFab (valid and ghost
+   * cells) to a value, so that kernels may skip those boxes and leave it
+   * there. No-op without EB.
+   * \param a_mf MultiFab, built with the level's EB factory
+   * \param a_val value
+   */
+  static void setCoveredBoxes(amrex::MultiFab& a_mf, amrex::Real a_val);
 
   /**
    * \brief Create/update the DMap used for chemistry on all levels
@@ -2572,6 +2642,22 @@ public:
   int m_loadBalanceMethodChem{LoadBalanceMethod::Knapsack};
   amrex::Real m_loadBalanceKSfactor{1.2};
   amrex::Real m_loadBalanceEffRatioThreshold{1.1};
+
+#ifdef AMREX_USE_EB
+  // Covered-box flags cached by coveredBoxes(). Each entry keeps copies of
+  // its BoxArray and DistributionMapping: their references stay alive, so a
+  // match on their key can never be a recycled address.
+  struct CoveredBoxesEntry
+  {
+    amrex::FabArrayBase::BDKey key;
+    amrex::BoxArray ba;
+    amrex::DistributionMapping dm;
+    amrex::IntVect ng;
+    bool has_eb{false};
+    amrex::Gpu::DeviceVector<int> flags;
+  };
+  amrex::Vector<CoveredBoxesEntry> m_coveredBoxesCache;
+#endif
   amrex::Vector<std::unique_ptr<amrex::LayoutData<amrex::Real>>> m_costs;
   amrex::Vector<amrex::Real> m_loadBalanceEff;
 
