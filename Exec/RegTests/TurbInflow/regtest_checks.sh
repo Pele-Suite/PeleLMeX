@@ -16,6 +16,9 @@
 #               interpolated at the physical positions
 #   covo        inflow from a periodic run's plot file and from its planes
 #               (PeriodicCases: a convected vortex)
+#   state       temperature and species from the scalar fields of a turbulence
+#               file (TurbTEST plus analytic fields), on a uniform and on a
+#               tanh-mapped mesh, against the fields at the physical positions
 #
 # Usage: regtest_checks.sh <test> <PeleLMeX-TurbInflow> <PeleLMeX-PeriodicCases>
 # <PeleTurb> <fcompare>, the executables as arguments so that CI's ctest_targets.py
@@ -104,6 +107,17 @@ covo)
     amrex.abort_on_unused_inputs=0
   ${COVO_RUN} "input.3d_CoVo_PltInput" ${OPTS} amr.max_step=20 \
     amrex.abort_on_unused_inputs=0
+  ;;
+state)
+  rm -rf TurbState ghostState_* ghostStateMap_*
+  "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST TurbState
+  ${RUN} "input.3d_StateInflow" ${OPTS}
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostState_
+  ${RUN} "input.3d_StateInflow" ${OPTS} \
+    geometry.mesh_mapping=TanhStretchMap TanhStretchMap.beta="2.0 0.0 0.0" \
+    peleLM.ghostPlane.file=ghostStateMap_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateMap_ --map tanh \
+    --beta 2.0
   ;;
 *)
   echo "regtest_checks.sh: unknown test '$1'" >&2

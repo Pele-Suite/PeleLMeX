@@ -381,6 +381,8 @@ if(NOT PELE_ENABLE_EB)
         "peleLM.hi_bc=Interior Interior Outflow")
       lmex_add_turbinflow_test(turbinflow-overlap-${PELE_DIM}d overlap)
       lmex_add_turbinflow_test(turbinflow-constantmap-${PELE_DIM}d constantmap)
+      # Temperature and species from the file's scalar fields (state inflow)
+      lmex_add_turbinflow_test(turbinflow-state-${PELE_DIM}d state)
       # Long: four runs at the inputs' own steps (20 minutes in the checked
       # build); turbinflow-tanh(-periodic) run the stretched-mesh inflow
       lmex_add_turbinflow_test(turbinflow-roundtrip-${PELE_DIM}d roundtrip)

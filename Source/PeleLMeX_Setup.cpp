@@ -246,7 +246,9 @@ PeleLM::Setup()
   initProgressVariable();
 
   // Initialize turbulence injection
-  turb_inflow->init(Geom(0));
+  // The scalar fields (state inflow) are only read when asked for
+  turb_inflow->init(Geom(0), /*load_scalars=*/true);
+  initStateInflow();
   if (m_do_turbulent_forcing) {
     turb_forcing.init(Geom(0).data());
   }
