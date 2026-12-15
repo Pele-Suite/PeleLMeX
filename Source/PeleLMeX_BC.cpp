@@ -1368,7 +1368,7 @@ PeleLM::initStateInflow()
           continue;
         }
         bool found = false;
-        if (name.size() > 3 && name.rfind("Y(", 0) == 0 && name.back() == ')') {
+        if (name.size() > 3 && name.starts_with("Y(") && name.back() == ')') {
           const std::string sp = name.substr(2, name.size() - 3);
           for (int k = 0; k < NUM_SPECIES; ++k) {
             if (spec_names[k] == sp) {

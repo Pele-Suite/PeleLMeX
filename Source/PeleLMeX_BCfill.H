@@ -11,6 +11,7 @@
 #include <AMReX_Geometry.H>
 #include <AMReX_REAL.H>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 
@@ -114,13 +115,13 @@ applyStateInflow(
   // Sampled and bcnormal species together, or interpolated ones, need not
   // sum to one exactly
   amrex::Real sumY = 0.0;
-  for (int n = 0; n < NUM_SPECIES; ++n) {
-    Y[n] = amrex::max(Y[n], 0.0);
-    sumY += Y[n];
+  for (auto& y : Y) {
+    y = amrex::max(y, amrex::Real(0.0));
+    sumY += y;
   }
   if (sumY > 0.0) {
-    for (int n = 0; n < NUM_SPECIES; ++n) {
-      Y[n] /= sumY;
+    for (auto& y : Y) {
+      y /= sumY;
     }
   }
 
@@ -128,15 +129,15 @@ applyStateInflow(
   auto eos = pele::physics::PhysicsType::eos();
   amrex::Real rho_cgs = 0.0;
   amrex::Real h_cgs = 0.0;
-  amrex::Real P_cgs = a_sid.p_amb * 10.0;
+  amrex::Real P_cgs = a_sid.p_amb * amrex::Real(10.0);
   eos.PYT2R(P_cgs, Y, T, rho_cgs);
   eos.TY2H(T, Y, h_cgs);
-  const amrex::Real rho = rho_cgs * 1.0e3;
+  const amrex::Real rho = rho_cgs * amrex::Real(1.0e3);
   s_ext[DENSITY] = rho;
   for (int n = 0; n < NUM_SPECIES; ++n) {
     s_ext[FIRSTSPEC + n] = rho * Y[n];
   }
-  s_ext[RHOH] = rho * h_cgs * 1.0e-4;
+  s_ext[RHOH] = rho * h_cgs * amrex::Real(1.0e-4);
   s_ext[TEMP] = T;
 #else
   amrex::ignore_unused(a_sid, x, idir, sgn, s_ext);
@@ -225,12 +226,9 @@ private:
   static bool anyExtDir(
     const amrex::Vector<amrex::BCRec>& bcr, const int dir, const int high)
   {
-    for (const auto& b : bcr) {
-      if (((high != 0) ? b.hi(dir) : b.lo(dir)) == amrex::BCType::ext_dir) {
-        return true;
-      }
-    }
-    return false;
+    return std::ranges::any_of(bcr, [=](const amrex::BCRec& b) {
+      return ((high != 0) ? b.hi(dir) : b.lo(dir)) == amrex::BCType::ext_dir;
+    });
   }
 
   //! Physical cell-centre positions along \p d over \p bx, as
