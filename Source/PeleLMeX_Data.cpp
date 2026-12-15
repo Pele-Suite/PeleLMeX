@@ -88,7 +88,8 @@ PeleLM::LevelDataNLSolve::LevelDataNLSolve(
   const int a_nGrow)
 {
   nlState.define(ba, dm, 2, a_nGrow, amrex::MFInfo(), factory);
-  nlResid.define(ba, dm, 2, a_nGrow, amrex::MFInfo(), factory);
+  // The residual is only ever read in the valid cells
+  nlResid.define(ba, dm, 2, 0, amrex::MFInfo(), factory);
   backgroundCharge.define(ba, dm, 1, 0, amrex::MFInfo(), factory);
   for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
     const amrex::BoxArray& faceba =

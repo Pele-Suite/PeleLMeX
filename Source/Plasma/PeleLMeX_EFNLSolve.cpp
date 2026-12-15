@@ -1,10 +1,131 @@
 #include <PeleLMeX.H>
-#include <PeleLMeX_K.H>
 #include <PeleLMeX_EF_K.H>
-#include <MLGMRES.H>
 #include <PeleLMeX_DiffusionOp.H>
 #include <PeleLMeX_Utils.H>
 #include <hydro_utils.H>
+#include <AMReX_GMRES_MLMG.H>
+
+namespace {
+
+// Newton direction, residual and Krylov vectors: (nE, phiV) on every level
+using EFVec = amrex::Vector<amrex::MultiFab>;
+// Its level-by-level vector algebra
+using EFVecOps = amrex::GMRESMLMGT<amrex::MultiFab>;
+
+// The linear system of a Newton iteration for amrex::GMRES: the
+// finite-difference Jacobian-vector product jTimesV, preconditioned by
+// applyPrecond. Dot products and norms are those of nlSolveDot, which skip the
+// cells covered by a finer level.
+//
+// amrex::GMRES preconditions on the right. With a_left, the operator is
+// P^-1 J instead and the solver's preconditioner the identity, so GMRES
+// minimizes the preconditioned residual P^-1 (r - J x); the right-hand side
+// must then be P^-1 r (leftPrecondRHS). The nE and phiV residuals differ by
+// orders of magnitude, and on IonizedAirWave right preconditioning stagnates
+// where left preconditioning converges in a few iterations.
+class EFKrylovOp
+{
+public:
+  using RT = amrex::Real;
+
+  EFKrylovOp(PeleLM& a_pelelm, bool a_left) : m_pelelm(a_pelelm), m_left(a_left)
+  {
+    if (m_left) {
+      m_tmp = makeVecRHS();
+    }
+  }
+
+  void apply(EFVec& a_Ax, EFVec const& a_x)
+  {
+    if (m_left) {
+      m_pelelm.jTimesV(
+        amrex::GetVecOfConstPtrs(a_x), amrex::GetVecOfPtrs(m_tmp));
+      m_pelelm.applyPrecond(
+        amrex::GetVecOfConstPtrs(m_tmp), amrex::GetVecOfPtrs(a_Ax));
+    } else {
+      m_pelelm.jTimesV(
+        amrex::GetVecOfConstPtrs(a_x), amrex::GetVecOfPtrs(a_Ax));
+    }
+  }
+
+  void precond(EFVec& a_lhs, EFVec const& a_rhs)
+  {
+    if (m_left) {
+      assign(a_lhs, a_rhs);
+    } else {
+      m_pelelm.applyPrecond(
+        amrex::GetVecOfConstPtrs(a_rhs), amrex::GetVecOfPtrs(a_lhs));
+    }
+  }
+
+  // The right-hand side of the system GMRES solves for the residual a_r
+  void systemRHS(EFVec& a_rhs, amrex::Vector<amrex::MultiFab*> const& a_r)
+  {
+    if (m_left) {
+      m_pelelm.applyPrecond(
+        amrex::GetVecOfConstPtrs(a_r), amrex::GetVecOfPtrs(a_rhs));
+    } else {
+      for (int lev = 0; lev < a_rhs.size(); ++lev) {
+        amrex::MultiFab::Copy(a_rhs[lev], *a_r[lev], 0, 0, ncomp, 0);
+      }
+    }
+  }
+
+  static void assign(EFVec& a_lhs, EFVec const& a_rhs)
+  {
+    EFVecOps::assign(a_lhs, a_rhs);
+  }
+
+  RT dotProduct(EFVec const& a_v1, EFVec const& a_v2) const
+  {
+    return m_pelelm.nlSolveDot(
+      amrex::GetVecOfConstPtrs(a_v1), amrex::GetVecOfConstPtrs(a_v2));
+  }
+
+  RT norm2(EFVec const& a_v) const
+  {
+    return m_pelelm.nlSolveNorm(amrex::GetVecOfConstPtrs(a_v));
+  }
+
+  static void increment(EFVec& a_lhs, EFVec const& a_rhs, RT a)
+  {
+    EFVecOps::increment(a_lhs, a_rhs, a);
+  }
+
+  static void
+  linComb(EFVec& a_lhs, RT a, EFVec const& a_x, RT b, EFVec const& a_y)
+  {
+    EFVecOps::linComb(a_lhs, a, a_x, b, a_y);
+  }
+
+  static void scale(EFVec& a_v, RT a_fac) { EFVecOps::scale(a_v, a_fac); }
+
+  static void setToZero(EFVec& a_v) { EFVecOps::setToZero(a_v); }
+
+  // One ghost cell: applyPrecond takes the boundary values of its MLMG
+  // solves from the ghost cells of its output
+  [[nodiscard]] EFVec makeVecRHS() const
+  {
+    EFVec r;
+    r.reserve(m_pelelm.finestLevel() + 1);
+    for (int lev = 0; lev <= m_pelelm.finestLevel(); ++lev) {
+      r.emplace_back(
+        m_pelelm.boxArray(lev), m_pelelm.DistributionMap(lev), ncomp, 1,
+        amrex::MFInfo(), m_pelelm.Factory(lev));
+    }
+    return r;
+  }
+
+  [[nodiscard]] EFVec makeVecLHS() const { return makeVecRHS(); }
+
+private:
+  static constexpr int ncomp = 2;
+  PeleLM& m_pelelm;
+  bool m_left;
+  EFVec m_tmp; // J x, before the left preconditioning
+};
+
+} // namespace
 
 PrecondOp*
 PeleLM::getPrecondOp()
@@ -64,17 +185,31 @@ PeleLM::implicitNonLinearSolve(
     }
   }
 
-  // Setup MLGMRES
-  MLGMRESSolver gmres;
+  // Krylov solver of the Newton iterations
+  EFKrylovOp krylovOp(*this, m_ef_GMRES_left_precond != 0);
+  amrex::GMRES<EFVec, EFKrylovOp> gmres;
+  gmres.define(krylovOp);
+  gmres.setRestartLength(m_ef_GMRES_restart_length);
+  gmres.setMaxIters(
+    m_ef_GMRES_restart_length * amrex::max(1, m_ef_GMRES_max_restart));
+  gmres.setVerbose(m_ef_GMRES_verbose);
+  // Left preconditioning needs applyPrecond to be a fixed linear operator:
+  // MLMG solved to rtol, or a fixed number of cycles with the smoother as the
+  // bottom solver (PrecondOp sees to it). Right preconditioning uses flexible
+  // GMRES, which takes any preconditioner.
+  gmres.setFlexible(m_ef_GMRES_left_precond == 0);
   int GMRES_tot_count = 0;
-  if (!m_ef_use_PETSC_direct) {
-    gmres.define(this, 2, 1);
-    MLJtimesVFunc jtv = &PeleLM::jTimesV;
-    gmres.setJtimesV(jtv);
-    MLNormFunc normF = &PeleLM::nlSolveNorm;
-    gmres.setNorm(normF);
-    MLPrecondFunc prec = &PeleLM::applyPrecond;
-    gmres.setPrecond(prec);
+  EFVec newtonDir = krylovOp.makeVecLHS();
+  EFVec gmresRHS = krylovOp.makeVecRHS();
+  // The state before a Newton step, for the line search to back off to
+  EFVec stateSave;
+  if (m_ef_lineSearch != 0) {
+    stateSave.reserve(finest_level + 1);
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      const auto& st = m_leveldatanlsolve[lev]->nlState;
+      stateSave.emplace_back(
+        st.boxArray(), st.DistributionMap(), st.nComp(), st.nGrowVect());
+    }
   }
 
   //------------------------------------------------------------------------
@@ -104,7 +239,7 @@ PeleLM::implicitNonLinearSolve(
 
     // Newton initial guess
     // TODO newton initial guess
-    nlSolveNorm(getNLstateVect(), nl_stateNorm);
+    nl_stateNorm = nlSolveNorm(GetVecOfConstPtrs(getNLstateVect()));
 
     // Initial NL residual: update residual scaling and preconditioner
     int update_scaling = 1;
@@ -112,7 +247,7 @@ PeleLM::implicitNonLinearSolve(
     nonLinearResidual(
       dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
       update_precond);
-    nlSolveNorm(getNLresidVect(), nl_residNorm);
+    nl_residNorm = nlSolveNorm(GetVecOfConstPtrs(getNLresidVect()));
     // WriteDebugPlotFile(GetVecOfConstPtrs(getNLresidVect()),"NLResInit");
 
     // Check for convergence
@@ -139,42 +274,86 @@ PeleLM::implicitNonLinearSolve(
                        << ". Linf residual: " << max_nlres << "\n";
       }
 
-      // Solve for Newton direction
-      amrex::Vector<amrex::MultiFab> newtonDir;
-      newtonDir.reserve(finest_level + 1);
-      for (int lev = 0; lev <= finest_level; ++lev) {
-        newtonDir.emplace_back(
-          grids[lev], dmap[lev], 2, 1, amrex::MFInfo(), Factory(lev));
-        newtonDir[lev].setVal(0.0, 0, 2, 1);
-      }
-      if (!m_ef_use_PETSC_direct) {
-        const amrex::Real S_tol = m_ef_GMRES_reltol;
-        const amrex::Real S_tol_abs = m_ef_GMRES_abstol;
-        GMRES_tot_count += gmres.solve(
-          GetVecOfPtrs(newtonDir), getNLresidVect(), S_tol_abs, S_tol);
-      } else {
+      // Solve for Newton direction, from a zero initial guess
+      EFKrylovOp::setToZero(newtonDir);
+      krylovOp.systemRHS(gmresRHS, getNLresidVect());
+      gmres.solve(newtonDir, gmresRHS, m_ef_GMRES_reltol, m_ef_GMRES_abstol);
+      GMRES_tot_count += gmres.getNumIters();
+      if ((ef_verbose != 0) && (gmres.getStatus() != 0)) {
+        amrex::Print() << " GMRES did not converge in " << gmres.getNumIters()
+                       << " iterations, residual " << gmres.getResidualNorm()
+                       << "\n";
       }
       // WriteDebugPlotFile(GetVecOfConstPtrs(newtonDir),"newtonDir_"+std::to_string(NK_ite));
-      amrex::Real newtonDir_Norm;
-      nlSolveNorm(GetVecOfPtrs(newtonDir), newtonDir_Norm);
+      const amrex::Real newtonDir_Norm =
+        nlSolveNorm(GetVecOfConstPtrs(newtonDir));
       // Print() << " newtonDir_Norm " << newtonDir_Norm << "\n";
 
-      // Linesearch & update state TODO
-      updateNLState(GetVecOfPtrs(newtonDir));
-      nlSolveNorm(getNLstateVect(), nl_stateNorm);
+      // Update the state, backtracking from the full Newton step until the
+      // residual norm decreases enough (Armijo). An accepted state is the
+      // last one tried, so the residual matches it, and the preconditioner is
+      // then set up for it. If no step is accepted, the state from before the
+      // step is restored, which the preconditioner still matches, and Newton
+      // stops: the same state would give the same failing direction.
       update_scaling = 0;
-      update_precond = 1;
-      nonLinearResidual(
-        dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
-        update_precond);
-      nlSolveNorm(getNLresidVect(), nl_residNorm);
+      update_precond = 0;
+      const amrex::Real residNorm0 = nl_residNorm;
+      amrex::Real alpha = 1.0;
+      bool lineSearchFailed = false;
+      if (m_ef_lineSearch != 0) {
+        for (int lev = 0; lev <= finest_level; ++lev) {
+          const auto& st = m_leveldatanlsolve[lev]->nlState;
+          amrex::MultiFab::Copy(
+            stateSave[lev], st, 0, 0, st.nComp(), st.nGrowVect());
+        }
+      }
+      for (int nback = 0;; ++nback) {
+        updateNLState(GetVecOfPtrs(newtonDir), alpha);
+        nonLinearResidual(
+          dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
+          update_precond);
+        nl_residNorm = nlSolveNorm(GetVecOfConstPtrs(getNLresidVect()));
+        constexpr amrex::Real armijo = 1.0e-4;
+        const bool accept =
+          (m_ef_lineSearch == 0) ||
+          (std::isfinite(nl_residNorm) &&
+           nl_residNorm <= (1.0 - armijo * alpha) * residNorm0);
+        if (accept) {
+          if ((ef_verbose != 0) && (alpha < 1.0)) {
+            amrex::Print() << " Newton step length " << alpha << " after "
+                           << nback << " backtracks\n";
+          }
+          setUpPrecond(
+            dtsub, GetVecOfConstPtrs(unscaledNLnE(getNLstateVect())));
+          break;
+        }
+        for (int lev = 0; lev <= finest_level; ++lev) {
+          auto& st = m_leveldatanlsolve[lev]->nlState;
+          amrex::MultiFab::Copy(
+            st, stateSave[lev], 0, 0, st.nComp(), st.nGrowVect());
+        }
+        if (nback >= m_ef_maxBacktrack) {
+          // Back to the state from before the step: its residual (and the
+          // drift velocity the residual sets) again; the preconditioner is
+          // still its own
+          lineSearchFailed = true;
+          nonLinearResidual(
+            dtsub, getNLstateVect(), getNLresidVect(), update_scaling,
+            update_precond);
+          nl_residNorm = nlSolveNorm(GetVecOfConstPtrs(getNLresidVect()));
+          break;
+        }
+        alpha *= 0.5;
+      }
+      nl_stateNorm = nlSolveNorm(GetVecOfConstPtrs(getNLstateVect()));
       getNLResidScaling(scaledResnE, scaledResphiV);
       max_nlres = amrex::max<amrex::Real>(scaledResnE, scaledResphiV);
       // WriteDebugPlotFile(GetVecOfConstPtrs(getNLstateVect()),"NLState_"+std::to_string(NK_ite));
       // WriteDebugPlotFile(GetVecOfConstPtrs(getNLresidVect()),"NLResid_"+std::to_string(NK_ite));
 
       // Exit condition
-      exit_newton = testExitNewton(NK_ite, max_nlres, newtonDir_Norm);
+      exit_newton =
+        testExitNewton(NK_ite, max_nlres, newtonDir_Norm, lineSearchFailed);
     }
     NK_tot_count += NK_ite;
 
@@ -206,7 +385,7 @@ PeleLM::implicitNonLinearSolve(
     amrex::Real run_time = amrex::ParallelDescriptor::second() - strt_time;
     amrex::ParallelDescriptor::ReduceRealMax(
       run_time, amrex::ParallelDescriptor::IOProcessorNumber());
-    if ((m_ef_use_PETSC_direct == 0) && (NK_tot_count > 0)) {
+    if (NK_tot_count > 0) {
       amrex::Real avgGMRES = (float)GMRES_tot_count / (float)NK_tot_count;
       amrex::Print() << "  [" << sdcIter << "] dt: " << a_dt
                      << " - Avg GMRES/Newton: " << avgGMRES << "\n";
@@ -221,32 +400,34 @@ int
 PeleLM::testExitNewton(
   const int newtonIter,
   const amrex::Real max_res,
-  const amrex::Real norm_NewtonDir)
+  const amrex::Real norm_NewtonDir,
+  const bool lineSearchFailed)
 {
-  int exit = 0;
   if (max_res <= m_ef_newtonTol || norm_NewtonDir <= 1e-11) {
-    exit = 1;
-    if (ef_verbose) {
-      amrex::Print() << " Newton iterations converged: \n";
-      amrex::Print() << " Final Newton L2**2 res norm : "
-                     << 0.5 * nl_residNorm * nl_residNorm << "\n";
-      amrex::Print() << " Final Newton Linf res norm : " << max_res << "\n";
+    if (ef_verbose == 0) {
+      return 1;
     }
-  }
-
-  if (newtonIter >= m_ef_maxNewtonIter && exit == 0) {
-    exit = 1;
+    amrex::Print() << " Newton iterations converged: \n";
+  } else if (lineSearchFailed) {
+    amrex::Print() << " WARNING: Newton line search found no step that "
+                      "reduces the residual after "
+                   << m_ef_maxBacktrack
+                   << " backtracks; Newton stops without convergence !!! \n";
+  } else if (newtonIter >= m_ef_maxNewtonIter) {
     amrex::Print()
       << " WARNING: Max Newton iteration reached without convergence !!! \n";
-    amrex::Print() << " Final Newton L2**2 res norm : "
-                   << 0.5 * nl_residNorm * nl_residNorm << "\n";
-    amrex::Print() << " Final Newton Linf res norm : " << max_res << "\n";
+  } else {
+    return 0;
   }
-  return exit;
+  amrex::Print() << " Final Newton L2**2 res norm : "
+                 << 0.5 * nl_residNorm * nl_residNorm << "\n";
+  amrex::Print() << " Final Newton Linf res norm : " << max_res << "\n";
+  return 1;
 }
 
 void
-PeleLM::updateNLState(const amrex::Vector<amrex::MultiFab*>& a_update)
+PeleLM::updateNLState(
+  const amrex::Vector<amrex::MultiFab*>& a_update, amrex::Real a_alpha)
 {
   // AverageDown the newton direction
   /*
@@ -264,7 +445,8 @@ PeleLM::updateNLState(const amrex::Vector<amrex::MultiFab*>& a_update)
   */
   for (int lev = 0; lev <= finest_level; ++lev) {
     auto ldataNLs_p = getLevelDataNLSolvePtr(lev); // NL data
-    ldataNLs_p->nlState.plus(*a_update[lev], 0, 2, 0);
+    amrex::MultiFab::Saxpy(
+      ldataNLs_p->nlState, a_alpha, *a_update[lev], 0, 0, 2, 0);
   }
 
   // AverageDown the new state
@@ -415,6 +597,21 @@ PeleLM::computeBGcharge(
   }
 }
 
+amrex::Vector<amrex::MultiFab>
+PeleLM::unscaledNLnE(const amrex::Vector<amrex::MultiFab*>& a_nlstate)
+{
+  amrex::Vector<amrex::MultiFab> nE;
+  nE.reserve(finest_level + 1);
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    nE.emplace_back(
+      grids[lev], dmap[lev], 1, m_nGrowState, amrex::MFInfo(), Factory(lev));
+    amrex::MultiFab::Copy(nE[lev], *a_nlstate[lev], 0, 0, 1, m_nGrowState);
+    nE[lev].mult(nE_scale, 0, 1, m_nGrowState);
+  }
+  fillPatchNLnE(m_cur_time, GetVecOfPtrs(nE), m_nGrowState);
+  return nE;
+}
+
 void
 PeleLM::nonLinearResidual(
   const amrex::Real a_dt,
@@ -423,24 +620,17 @@ PeleLM::nonLinearResidual(
   const int updateScaling,
   const int updatePrecond)
 {
-  // Get unscaled copy of the NL state
-  amrex::Vector<amrex::MultiFab> nE;
-  nE.reserve(finest_level + 1);
+  // Get unscaled copy of the NL state, nE fill-patched
+  amrex::Vector<amrex::MultiFab> nE = unscaledNLnE(a_nlstate);
+  // phiV only feeds an MLMG apply, which reads one ghost cell
   amrex::Vector<amrex::MultiFab> phiV;
   phiV.reserve(finest_level + 1);
   for (int lev = 0; lev <= finest_level; ++lev) {
-    nE.emplace_back(
-      grids[lev], dmap[lev], 1, m_nGrowState, amrex::MFInfo(), Factory(lev));
     phiV.emplace_back(
-      grids[lev], dmap[lev], 1, m_nGrowState, amrex::MFInfo(), Factory(lev));
-    amrex::MultiFab::Copy(nE[lev], *a_nlstate[lev], 0, 0, 1, m_nGrowState);
-    nE[lev].mult(nE_scale, 0, 1, m_nGrowState);
-    amrex::MultiFab::Copy(phiV[lev], *a_nlstate[lev], 1, 0, 1, m_nGrowState);
-    phiV[lev].mult(phiV_scale, 0, 1, m_nGrowState);
+      grids[lev], dmap[lev], 1, 1, amrex::MFInfo(), Factory(lev));
+    amrex::MultiFab::Copy(phiV[lev], *a_nlstate[lev], 1, 0, 1, 1);
+    phiV[lev].mult(phiV_scale, 0, 1, 1);
   }
-
-  // FillPatch nE state here
-  fillPatchNLnE(m_cur_time, GetVecOfPtrs(nE), m_nGrowState);
 
   // Get L(phiV) and Grad(phiV)
   amrex::Vector<amrex::MultiFab> laplacian;
@@ -562,7 +752,7 @@ PeleLM::nonLinearResidual(
   scaleNLResid(a_nlresid, FnE_scale, FphiV_scale);
 
   // Update the preconditioning LinOps
-  if (updatePrecond && !m_ef_use_PETSC_direct) {
+  if (updatePrecond) {
     setUpPrecond(a_dt, GetVecOfConstPtrs(nE));
   }
 }
@@ -925,8 +1115,7 @@ PeleLM::setUpPrecond(
   getPrecondOp()->setDiffOpScalars(
     -nE_scale / FnE_scale, -a_dt * nE_scale / FnE_scale,
     a_dt * nE_scale / FnE_scale);
-  amrex::Real omega = m_ABecCecOmega;
-  getPrecondOp()->setDiffOpRelaxation(omega);
+  getPrecondOp()->setDiffOpRelaxation(m_ef_PC_damping);
   getPrecondOp()->setDiffOpBCs(bcRecnE[0]);
 
   // Get and set coefficients on each level
@@ -999,12 +1188,16 @@ PeleLM::setUpPrecond(
       (m_ef_PC_approx == 2) ? diagDiffOp[lev].arrays() : nEKe.arrays();
     const int do_Schur = (m_ef_PC_approx == 2) ? 1 : 0;
 
+    // nE clipped at 0: a negative Newton iterate would make the Stilda
+    // coefficient (scalLap + dt/2 nE Ke, or its Schur form) negative and the
+    // operator indefinite, and its MLMG solve diverge. Preconditioner only.
     amrex::ParallelFor(
       nEKe, nEKe.nGrowVect(),
       [neke_ma, kappaE_ma,
        ne_arr_ma] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
         neke_ma[box_no](i, j, k) =
-          kappaE_ma[box_no](i, j, k) * ne_arr_ma[box_no](i, j, k);
+          kappaE_ma[box_no](i, j, k) *
+          amrex::max(ne_arr_ma[box_no](i, j, k), amrex::Real(0.0));
       });
     amrex::Gpu::streamSynchronize();
     if (do_Schur == 1) {
@@ -1112,11 +1305,10 @@ PeleLM::getUpwindedEdge(
 
 void
 PeleLM::jTimesV(
-  const amrex::Vector<amrex::MultiFab*>& a_v,
+  const amrex::Vector<const amrex::MultiFab*>& a_v,
   const amrex::Vector<amrex::MultiFab*>& a_Jv)
 {
-  amrex::Real vNorm;
-  nlSolveNorm(a_v, vNorm);
+  const amrex::Real vNorm = nlSolveNorm(a_v);
 
   // v is zero, Jv is zero and return
   if (vNorm == 0.0) {
@@ -1140,7 +1332,7 @@ PeleLM::jTimesV(
       statePert.emplace_back(
         grids[lev], dmap[lev], 2, m_nGrowState, amrex::MFInfo(), Factory(lev));
       residPert.emplace_back(
-        grids[lev], dmap[lev], 2, m_nGrowState, amrex::MFInfo(), Factory(lev));
+        grids[lev], dmap[lev], 2, 0, amrex::MFInfo(), Factory(lev));
       amrex::MultiFab::Copy(
         statePert[lev], ldataNLs_p->nlState, 0, 0, 2, m_nGrowState);
       amrex::MultiFab::Saxpy(statePert[lev], delta_pert, *a_v[lev], 0, 0, 2, 0);
@@ -1173,11 +1365,11 @@ PeleLM::jTimesV(
       statePertPls.emplace_back(
         grids[lev], dmap[lev], 2, m_nGrowState, amrex::MFInfo(), Factory(lev));
       residPertPls.emplace_back(
-        grids[lev], dmap[lev], 2, m_nGrowState, amrex::MFInfo(), Factory(lev));
+        grids[lev], dmap[lev], 2, 0, amrex::MFInfo(), Factory(lev));
       statePertMns.emplace_back(
         grids[lev], dmap[lev], 2, m_nGrowState, amrex::MFInfo(), Factory(lev));
       residPertMns.emplace_back(
-        grids[lev], dmap[lev], 2, m_nGrowState, amrex::MFInfo(), Factory(lev));
+        grids[lev], dmap[lev], 2, 0, amrex::MFInfo(), Factory(lev));
       amrex::MultiFab::Copy(
         statePertPls[lev], ldataNLs_p->nlState, 0, 0, 2, m_nGrowState);
       amrex::MultiFab::Copy(
@@ -1208,7 +1400,7 @@ PeleLM::jTimesV(
 
 void
 PeleLM::applyPrecond(
-  const amrex::Vector<amrex::MultiFab*>& a_v,
+  const amrex::Vector<const amrex::MultiFab*>& a_v,
   const amrex::Vector<amrex::MultiFab*>& a_Pv)
 {
   BL_PROFILE("PeleLMeX::applyPrecond()");
@@ -1233,14 +1425,12 @@ PeleLM::applyPrecond(
     PnE_al[lev].setVal(0.0, 0, 1, 1);
     PphiV_al[lev].setVal(0.0, 0, 1, 1);
 
-    // Temporary data holder
+    // Temporary data holders: MLMG solutions, one ghost cell
     temp[lev].reset(new amrex::MultiFab(
-      grids[lev], dmap[lev], 1, nE_al[lev].nGrow(), amrex::MFInfo(),
-      Factory(lev)));
+      grids[lev], dmap[lev], 1, 1, amrex::MFInfo(), Factory(lev)));
     temp[lev]->setVal(0.0);
     temp2[lev].reset(new amrex::MultiFab(
-      grids[lev], dmap[lev], 1, nE_al[lev].nGrow(), amrex::MFInfo(),
-      Factory(lev)));
+      grids[lev], dmap[lev], 1, 1, amrex::MFInfo(), Factory(lev)));
     temp2[lev]->setVal(0.0);
   }
 
@@ -1252,10 +1442,7 @@ PeleLM::applyPrecond(
   }
 
   // Most inner matrix
-  amrex::Real S_tol = m_ef_PC_MG_Tol;
-  amrex::Real S_tol_abs = MLNorm0(GetVecOfConstPtrs(nE_al)) * m_ef_PC_MG_Tol;
-  getPrecondOp()->diffOpSolve(
-    GetVecOfPtrs(PnE_al), GetVecOfConstPtrs(nE_al), S_tol, S_tol_abs);
+  getPrecondOp()->diffOpSolve(GetVecOfPtrs(PnE_al), GetVecOfConstPtrs(nE_al));
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(PphiV_al[lev], phiV_al[lev], 0, 0, 1, 0);
   }
@@ -1271,40 +1458,46 @@ PeleLM::applyPrecond(
   for (int lev = 0; lev <= finest_level; ++lev) {
     PphiV_al[lev].mult(FphiV_scale / phiV_scale);
   }
-  S_tol_abs = MLNorm0(GetVecOfConstPtrs(PphiV_al)) * m_ef_PC_MG_Tol;
   getPrecondOp()->StildaOpSolve(
-    GetVecOfPtrs(temp), GetVecOfConstPtrs(PphiV_al), S_tol, S_tol_abs);
+    GetVecOfPtrs(temp), GetVecOfConstPtrs(PphiV_al));
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Copy(PphiV_al[lev], *temp[lev], 0, 0, 1, 0);
   }
 
   // Final matrix
   getPrecondOp()->driftOpApply(GetVecOfPtrs(temp), GetVecOfPtrs(PphiV_al));
-  S_tol_abs = MLNorm0(GetVecOfConstPtrs(temp)) * m_ef_PC_MG_Tol;
-  getPrecondOp()->diffOpSolve(
-    GetVecOfPtrs(temp2), GetVecOfConstPtrs(temp), S_tol, S_tol_abs);
+  getPrecondOp()->diffOpSolve(GetVecOfPtrs(temp2), GetVecOfConstPtrs(temp));
   for (int lev = 0; lev <= finest_level; ++lev) {
     amrex::MultiFab::Saxpy(PnE_al[lev], -1.0, *temp2[lev], 0, 0, 1, 0);
   }
 }
 
-void
-PeleLM::nlSolveNorm(const amrex::Vector<amrex::MultiFab*>& a_MF, amrex::Real& r)
+amrex::Real
+PeleLM::nlSolveDot(
+  const amrex::Vector<const amrex::MultiFab*>& a_MF1,
+  const amrex::Vector<const amrex::MultiFab*>& a_MF2) const
 {
-  r = 0.0;
-  const int nComp = a_MF[0]->nComp();
-  for (int comp = 0; comp < nComp; ++comp) {
-    amrex::Real norm = 0.0;
-    for (int lev = 0; lev < a_MF.size(); ++lev) {
-      // TODO : norm not weighted by cell size, should it ?
-      if (lev != a_MF.size() - 1) {
-        norm += amrex::MultiFab::Dot(
-          *m_coveredMask[lev], *a_MF[lev], comp, *a_MF[lev], comp, 1, 0);
-      } else {
-        norm += amrex::MultiFab::Dot(*a_MF[lev], comp, *a_MF[lev], comp, 1, 0);
-      }
+  // TODO : not weighted by cell size, should it ?
+  AMREX_ASSERT(!a_MF1.empty());
+  const int nComp = a_MF1[0]->nComp();
+  const int nlev = static_cast<int>(a_MF1.size());
+  constexpr bool local = true;
+  amrex::Real r = 0.0;
+  for (int lev = 0; lev < nlev; ++lev) {
+    if (lev != nlev - 1) {
+      r += amrex::MultiFab::Dot(
+        *m_coveredMask[lev], *a_MF1[lev], 0, *a_MF2[lev], 0, nComp, 0, local);
+    } else {
+      r +=
+        amrex::MultiFab::Dot(*a_MF1[lev], 0, *a_MF2[lev], 0, nComp, 0, local);
     }
-    r += norm;
   }
-  r = std::sqrt(r);
+  amrex::ParallelAllReduce::Sum(r, amrex::ParallelContext::CommunicatorSub());
+  return r;
+}
+
+amrex::Real
+PeleLM::nlSolveNorm(const amrex::Vector<const amrex::MultiFab*>& a_MF) const
+{
+  return std::sqrt(nlSolveDot(a_MF, a_MF));
 }
