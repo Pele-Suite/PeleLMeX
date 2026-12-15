@@ -899,6 +899,68 @@ solver tolerance.
     hypre_mlnodelap.hypre_solver = FlexGMRES
     hypre_mlnodelap.hypre_preconditioner = BoomerAMG
 
+Electric field solver
+^^^^^^^^^^^^^^^^^^^^^
+
+With ``USE_PLASMA = TRUE``, the electron density and the electric potential are
+solved together, implicitly, by a Jacobian-free Newton-Krylov method: each Newton
+direction is found with AMReX's GMRES, preconditioned by multigrid solves of an
+electron drift-diffusion operator (AMReX's ``MLABecLapDrift``) and of a
+Poisson-like operator for the potential.  The Newton update backtracks, halving
+the step until the residual norm decreases by the Armijo condition; when
+``ef.JFNK_maxNewton`` iterations do not reach ``ef.JFNK_newtonTol``, a warning
+with the final residual norms is printed and the time step goes on with the
+unconverged state.
+
+::
+
+    ef.JFNK_newtonTol = 1.0e-10      # [OPT, DEF=1e-10] Newton tolerance on the scaled max-norm residual
+    ef.JFNK_maxNewton = 15           # [OPT, DEF=15] Maximum number of Newton iterations
+    ef.JFNK_lineSearch = 1           # [OPT, DEF=1] Backtracking line search on the Newton step (0 for full steps)
+    ef.JFNK_maxBacktrack = 10        # [OPT, DEF=10] Maximum number of step halvings per Newton iteration
+    ef.JFNK_lambda = 1.0e-7          # [OPT, DEF=1e-7] Relative perturbation of the Jacobian-vector products
+    ef.JFNK_diffType = 1             # [OPT, DEF=1] Jacobian-vector products by one-sided (1) or centered (2) differences
+    ef.GMRES_rel_tol = 1.0e-8        # [OPT, DEF=1e-8] GMRES relative tolerance; one-sided differences limit J v to about 1e-8, centered ones to about 1e-10
+    ef.GMRES_abs_tol = 1.0e-12       # [OPT, DEF=1e-12] GMRES absolute tolerance
+    ef.PC_approx = 1                 # [OPT, DEF=1] Inverse of the electron operator in the potential's block: identity (1) or inverse diagonal (2)
+    ef.PC_damping = 0.9              # [OPT, DEF=0.9] Relaxation of the drift term in the electron operator's smoother
+
+    gmres.krylovBasis_size = 30      # [OPT, DEF=30] GMRES restart length
+    gmres.max_restart = 2            # [OPT, DEF=2] Number of GMRES cycles of krylovBasis_size iterations (0 runs one); at most krylovBasis_size * max_restart iterations
+    gmres.verbose = 0                # [OPT, DEF=0] GMRES verbosity
+    gmres.left_precond = 1           # [OPT, DEF=1] Precondition on the left (1) or on the right (0, flexible GMRES)
+
+    ef.precond.diff_verbose = 0      # [OPT, DEF=0] Verbosity of the electron operator's MLMG
+    ef.precond.Stilda_verbose = 0    # [OPT, DEF=0] Verbosity of the potential operator's MLMG
+    ef.precond.bottom_verbose = 0    # [OPT, DEF=0] Bottom solver verbosity, both solves
+    ef.precond.fixedIter = -1        # [OPT, DEF=-1] If > 0, a fixed number of MLMG iterations, both solves; with gmres.left_precond = 1 the bottom solvers then default to the smoother
+    ef.precond.rtol = 1.0e-11        # [OPT, DEF=1e-11] MLMG relative tolerance, both solves
+    ef.precond.atol = 1.0e-14        # [OPT, DEF=1e-14] MLMG absolute tolerance, both solves
+    ef.precond.max_iter = 200        # [OPT, DEF=200] MLMG maximum iterations, both solves
+    ef.precond.bottom_maxiter = 200  # [OPT, DEF=200] Bottom solver maximum iterations, both solves
+    ef.precond.bottom_rtol = -1      # [OPT, DEF=-1] If > 0, bottom solver relative tolerance, both solves, with or without a named bottom solver
+    ef.precond.max_order = 2         # [OPT, DEF=2] Boundary stencil order, all three operators
+    ef.precond.max_coarsening_level_diff = 100    # [OPT, DEF=100] Coarsening levels, electron operator
+    ef.precond.max_coarsening_level_Stilda = 100  # [OPT, DEF=100] Coarsening levels, potential operator
+    ef.precond.num_pre_smooth = 2    # [OPT, DEF=2] Pre-smoothing sweeps, electron operator
+    ef.precond.num_post_smooth = 2   # [OPT, DEF=2] Post-smoothing sweeps, electron operator
+    ef.precond.diff_bottom_solver = bicgstab      # [OPT, DEF=MLMG's] Bottom solver, electron operator: smoother or bicgstab
+    ef.precond.Stilda_bottom_solver = bicgstab    # [OPT, DEF=MLMG's] Bottom solver, potential operator
+    ef.precond.hypre_namespace = ef_precond_hypre # [OPT, DEF=ef_precond_hypre] Hypre options prefix, potential operator
+    ef.precond.Stilda_multigrid_type = geometric  # [OPT, DEF=geometric] Multigrid type, potential operator (geometric, algebraic or hybrid)
+
+The potential operator's bottom solver is ``smoother``, ``bicgstab``, ``cg``,
+``bicgcg``, ``cgbicg``, ``hypre``, ``petsc`` or ``algmg``.  The electron operator
+is not symmetric, so it takes ``smoother`` or ``bicgstab`` only.  Left-preconditioned
+GMRES (``gmres.left_precond = 1``) assumes the preconditioner is a fixed linear
+operator: with ``ef.precond.fixedIter``, a Krylov bottom solver breaks that (a
+warning says so), and the bottom solvers default to the smoother.  Flexible GMRES
+(``gmres.left_precond = 0``) takes any preconditioner.
+AMReX's ``MLABecLapDrift`` does not allow a drift entering the domain through a
+Neumann face, such as an ``Outflow``: where the electrons drift back in through
+one, the preconditioner leaves that inflow out.  The Newton residual keeps it, so
+the converged solution is unchanged; only the convergence rate can be.
+
 Active control
 --------------
 

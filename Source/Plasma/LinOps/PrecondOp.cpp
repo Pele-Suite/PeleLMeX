@@ -1,11 +1,7 @@
 #include <PeleLMeX.H>
+#include <PeleLMeX_MLMGUtils.H>
 #include <PrecondOp.H>
 #include <AMReX_ParmParse.H>
-#include <AMReX_VisMF.H>
-
-#ifdef AMREX_USE_EB
-#include <AMReX_EB_utils.H>
-#endif
 
 //---------------------------------------------------------------------------------------
 // Preconditioner Operator
@@ -24,7 +20,7 @@ PrecondOp::PrecondOp(PeleLM* a_pelelm) : m_pelelm(a_pelelm)
   info_apply.setMaxCoarseningLevel(0);
 
   // Diff/Drift Op
-  m_diff.reset(new amrex::MLABecCecLaplacian(
+  m_diff.reset(new amrex::MLABecLapDrift(
     m_pelelm->Geom(0, m_pelelm->finestLevel()),
     m_pelelm->boxArray(0, m_pelelm->finestLevel()),
     m_pelelm->DistributionMap(0, m_pelelm->finestLevel()), info_diff));
@@ -46,8 +42,36 @@ PrecondOp::PrecondOp(PeleLM* a_pelelm) : m_pelelm(a_pelelm)
 
   // MLMGs
   m_mlmg_diff = std::make_unique<amrex::MLMG>(*m_diff);
+  setMLMGOptions(
+    *m_mlmg_diff, m_diff_verbose, m_diff_bottom_solver,
+    "ef.precond.diff_bottom_solver");
+  // The smoothing options are the electron solve's only, as before
+  m_mlmg_diff->setPreSmooth(m_num_pre_smooth);
+  m_mlmg_diff->setPostSmooth(m_num_post_smooth);
   m_mlmg_drift = std::make_unique<amrex::MLMG>(*m_drift);
   m_mlmg_Stilda = std::make_unique<amrex::MLMG>(*m_Stilda);
+  setMLMGOptions(
+    *m_mlmg_Stilda, m_Stilda_verbose, m_Stilda_bottom_solver,
+    "ef.precond.Stilda_bottom_solver");
+  m_mlmg_Stilda->setMultigridType(m_Stilda_mg_type);
+}
+
+void
+PrecondOp::setMLMGOptions(
+  amrex::MLMG& a_mlmg,
+  int a_verbose,
+  const std::string& a_bottom_solver,
+  const std::string& a_prefix) const
+{
+  a_mlmg.setVerbose(a_verbose);
+  a_mlmg.setBottomVerbose(m_bottom_verbose);
+  a_mlmg.setMaxIter(m_mg_max_iter);
+  a_mlmg.setBottomMaxIter(m_mg_bottom_maxiter);
+  if (m_fixed_mg_it > 0) {
+    a_mlmg.setFixedIter(m_fixed_mg_it);
+  }
+  MLMGUtils::setBottomSolver(
+    a_mlmg, a_bottom_solver, a_prefix, m_hypre_namespace, m_mg_bottom_rtol);
 }
 
 void
@@ -60,7 +84,7 @@ PrecondOp::setDiffOpScalars(
 void
 PrecondOp::setDiffOpRelaxation(const amrex::Real& a_omega)
 {
-  m_diff->setRelaxation(a_omega);
+  m_diff->setDriftRelaxation(a_omega);
 }
 
 void
@@ -79,9 +103,9 @@ PrecondOp::setStildaOpScalars(
 void
 PrecondOp::setDiffOpBCs(const amrex::BCRec& a_bcrec)
 {
-  m_diff->setDomainBC(
-    getOpBC(amrex::Orientation::low, a_bcrec),
-    getOpBC(amrex::Orientation::high, a_bcrec));
+  m_diff_lobc = getOpBC(amrex::Orientation::low, a_bcrec);
+  m_diff_hibc = getOpBC(amrex::Orientation::high, a_bcrec);
+  m_diff->setDomainBC(m_diff_lobc, m_diff_hibc);
 }
 
 void
@@ -135,13 +159,67 @@ void
 PrecondOp::setDiffOpCCoeff(
   int lev, const amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM>& a_cCoeff)
 {
-  m_diff->setCCoeffs(lev, a_cCoeff);
+  // MLABecLapDrift rejects a drift entering through a Neumann face, where the
+  // ghost cell is the cell itself. Electrons can drift back in through an
+  // outflow, so the preconditioner drops that inflow; the Newton residual
+  // keeps the full flux, so only the convergence rate can change.
+  // setDiffOpBCs must come first.
+  const amrex::Box& domain = m_pelelm->Geom(lev).Domain();
+  // Copies only in the directions with a Neumann face
+  amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> cClipped;
+  amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM> cCoeff = a_cCoeff;
+  for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+    const amrex::Array<bool, 2> neumann = {
+      m_diff_lobc[idim] == amrex::LinOpBCType::Neumann,
+      m_diff_hibc[idim] == amrex::LinOpBCType::Neumann};
+    if (!neumann[0] && !neumann[1]) {
+      continue;
+    }
+    const amrex::MultiFab& c_in = *a_cCoeff[idim];
+    const int ncomp = c_in.nComp();
+    cClipped[idim].define(c_in.boxArray(), c_in.DistributionMap(), ncomp, 0);
+    amrex::MultiFab::Copy(cClipped[idim], c_in, 0, 0, ncomp, 0);
+    cCoeff[idim] = &cClipped[idim];
+    const amrex::Array<amrex::Box, 2> faces = {
+      amrex::bdryLo(domain, idim), amrex::bdryHi(domain, idim)};
+    for (amrex::MFIter mfi(cClipped[idim]); mfi.isValid(); ++mfi) {
+      const amrex::Box& vbx = mfi.validbox();
+      const auto& c = cClipped[idim].array(mfi);
+      // Inflow is c > 0 through a low face and c < 0 through a high one:
+      // keep s c <= 0, with s = +1 low and -1 high
+      for (int side = 0; side < 2; ++side) {
+        if (!neumann[side] || !vbx.intersects(faces[side])) {
+          continue;
+        }
+        const amrex::Real sgn = (side == 0) ? 1.0 : -1.0;
+        amrex::ParallelFor(
+          vbx & faces[side], ncomp,
+          [=] AMREX_GPU_DEVICE(int i, int j, int k, int n) {
+            c(i, j, k, n) =
+              sgn * amrex::min(sgn * c(i, j, k, n), amrex::Real(0.0));
+          });
+      }
+    }
+  }
+  m_diff->setDriftCoeffs(lev, cCoeff);
 }
 
 void
 PrecondOp::getDiffOpDiagonal(int lev, amrex::MultiFab& a_diffOpDiag)
 {
-  m_diff->getDiagonal(lev, a_diffOpDiag);
+  // normalize divides by the diagonal of the operator. The coefficients have
+  // just been set: update() applies the RZ metric to a and b (the drift's is
+  // applied by setDriftCoeffs) and averages them down, as a solve would first
+  if (m_diff->needsUpdate()) {
+    m_diff->update();
+  }
+  a_diffOpDiag.setVal(1.0);
+  m_diff->normalize(lev, 0, a_diffOpDiag);
+  a_diffOpDiag.invert(1.0, 0);
+  // In RZ that is the diagonal of the r-weighted operator, r D. The Schur
+  // complement wants D itself: the Stilda operator applies r to its own
+  // coefficients
+  m_diff->unapplyMetricTerm(lev, 0, a_diffOpDiag);
 }
 
 void
@@ -161,32 +239,16 @@ PrecondOp::setStildaOpBCoeff(
 void
 PrecondOp::diffOpSolve(
   const amrex::Vector<amrex::MultiFab*>& a_sol,
-  const amrex::Vector<const amrex::MultiFab*>& a_rhs,
-  const amrex::Real& /*rtol*/,
-  const amrex::Real& /*atol*/)
+  const amrex::Vector<const amrex::MultiFab*>& a_rhs)
 {
-  // TODO set all the MLMG options
-  m_mlmg_diff->setVerbose(m_diff_verbose);
-  m_mlmg_diff->setPreSmooth(m_num_pre_smooth);
-  m_mlmg_diff->setPostSmooth(m_num_post_smooth);
-  if (m_fixed_mg_it > 0)
-    m_mlmg_diff->setFixedIter(m_fixed_mg_it);
-
   m_mlmg_diff->solve(a_sol, a_rhs, m_mg_rtol, m_mg_atol);
 }
 
 void
 PrecondOp::StildaOpSolve(
   const amrex::Vector<amrex::MultiFab*>& a_sol,
-  const amrex::Vector<const amrex::MultiFab*>& a_rhs,
-  const amrex::Real& /*rtol*/,
-  const amrex::Real& /*atol*/)
+  const amrex::Vector<const amrex::MultiFab*>& a_rhs)
 {
-  // TODO set all the MLMG options
-  m_mlmg_Stilda->setVerbose(m_Stilda_verbose);
-  if (m_fixed_mg_it > 0)
-    m_mlmg_Stilda->setFixedIter(m_fixed_mg_it);
-
   m_mlmg_Stilda->solve(a_sol, a_rhs, m_mg_rtol, m_mg_atol);
 }
 
@@ -195,8 +257,6 @@ PrecondOp::driftOpApply(
   const amrex::Vector<amrex::MultiFab*>& a_Ax,
   const amrex::Vector<amrex::MultiFab*>& a_x)
 {
-  // TODO set all the MLMG options
-  m_mlmg_drift->setVerbose(m_drift_verbose);
   m_mlmg_drift->apply(a_Ax, a_x);
 }
 
@@ -234,10 +294,51 @@ PrecondOp::readParameters()
 
   pp.query("diff_verbose", m_diff_verbose);
   pp.query("Stilda_verbose", m_Stilda_verbose);
+  pp.query("bottom_verbose", m_bottom_verbose);
   pp.query("fixedIter", m_fixed_mg_it);
+  pp.query("rtol", m_mg_rtol);
+  pp.query("atol", m_mg_atol);
+  pp.query("max_iter", m_mg_max_iter);
+  pp.query("bottom_maxiter", m_mg_bottom_maxiter);
+  pp.query("bottom_rtol", m_mg_bottom_rtol);
+  pp.query("max_order", m_mg_maxorder);
   pp.query("max_coarsening_level_diff", m_mg_max_coarsening_level_diff);
   pp.query("max_coarsening_level_Stilda", m_mg_max_coarsening_level_Stilda);
   pp.query("num_pre_smooth", m_num_pre_smooth);
   pp.query("num_post_smooth", m_num_post_smooth);
-  // TODO: add all the user-defined options
+  pp.query("diff_bottom_solver", m_diff_bottom_solver);
+  pp.query("Stilda_bottom_solver", m_Stilda_bottom_solver);
+  pp.query("hypre_namespace", m_hypre_namespace);
+  pp.query_enum_case_insensitive("Stilda_multigrid_type", m_Stilda_mg_type);
+
+  // The electron drift-diffusion operator is not symmetric: CG-based bottom
+  // solvers do not apply, and the matrix ones do not take the drift
+  if (!m_diff_bottom_solver.empty()) {
+    const auto bs = MLMGUtils::parseBottomSolver(
+      m_diff_bottom_solver, "ef.precond.diff_bottom_solver");
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+      bs == amrex::MLMG::BottomSolver::smoother ||
+        bs == amrex::MLMG::BottomSolver::bicgstab,
+      "ef.precond.diff_bottom_solver: the electron drift-diffusion operator "
+      "is not symmetric and takes smoother or bicgstab only");
+  }
+
+  // Left-preconditioned GMRES (not flexible) needs a fixed linear
+  // preconditioner. A fixed number of MLMG cycles from a zero guess is one
+  // only if the bottom solve is linear too: the smoother, by default here,
+  // not a Krylov solver. Without fixedIter, MLMG solves to rtol, close
+  // enough to the operator's inverse.
+  if ((m_pelelm->m_ef_GMRES_left_precond != 0) && (m_fixed_mg_it > 0)) {
+    for (auto* bs : {&m_diff_bottom_solver, &m_Stilda_bottom_solver}) {
+      if (bs->empty()) {
+        *bs = "smoother";
+      } else if (*bs != "smoother") {
+        amrex::Print()
+          << "WARNING: ef.precond bottom solver '" << *bs
+          << "' with ef.precond.fixedIter makes the preconditioner nonlinear, "
+             "which left-preconditioned GMRES does not allow; use the "
+             "smoother or gmres.left_precond = 0 (flexible GMRES)\n";
+      }
+    }
+  }
 }

@@ -75,7 +75,6 @@ ef.phiV_lo_bc = Neumann Neumann Dirichlet
 ef.phiV_hi_bc = Neumann Neumann Dirichlet
 ef.phiV_polarity_lo = Neutral Neutral Cathode
 ef.phiV_polarity_hi = Neutral Neutral Anode
-ef.GMRES_rel_tol  = 1.0e-6
 ef.GMRES_abs_tol  = 1.0e-13
 ef.JFNK_lambda = 5.0e-8
 ef.JFNK_diffType = 1 

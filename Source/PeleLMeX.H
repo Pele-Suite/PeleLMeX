@@ -1900,6 +1900,10 @@ public:
     const std::unique_ptr<AdvanceDiffData>& diffData,
     const std::unique_ptr<AdvanceAdvData>& advData);
 
+  // Unscaled, fill-patched nE of a non-linear state
+  amrex::Vector<amrex::MultiFab>
+  unscaledNLnE(const amrex::Vector<amrex::MultiFab*>& a_nlstate);
+
   void nonLinearResidual(
     const amrex::Real a_dt,
     const amrex::Vector<amrex::MultiFab*>& a_nlstate,
@@ -1948,15 +1952,23 @@ public:
     amrex::Array4<const amrex::Real> const& phiV,
     amrex::Array4<const amrex::Real> const& nE);
 
-  void
-  nlSolveNorm(const amrex::Vector<amrex::MultiFab*>& a_MF, amrex::Real& norm);
+  // Masked dot product of the non-linear solve vectors (all components, cells
+  // covered by a finer level excluded), and its square root
+  amrex::Real nlSolveDot(
+    const amrex::Vector<const amrex::MultiFab*>& a_MF1,
+    const amrex::Vector<const amrex::MultiFab*>& a_MF2) const;
+  amrex::Real
+  nlSolveNorm(const amrex::Vector<const amrex::MultiFab*>& a_MF) const;
 
   int testExitNewton(
     const int newtonIter,
     const amrex::Real max_res,
-    const amrex::Real norm_newtonDir);
+    const amrex::Real norm_newtonDir,
+    const bool lineSearchFailed);
 
-  void updateNLState(const amrex::Vector<amrex::MultiFab*>& a_update);
+  // nlState += a_alpha * a_update, then average down
+  void updateNLState(
+    const amrex::Vector<amrex::MultiFab*>& a_update, amrex::Real a_alpha = 1.0);
 
   void incrementElectronForcing(
     const int a_sstep, const std::unique_ptr<AdvanceAdvData>& advData);
@@ -1979,13 +1991,13 @@ public:
     const amrex::Array<const amrex::MultiFab*, AMREX_SPACEDIM>& ecVel);
 
   void jTimesV(
-    const amrex::Vector<amrex::MultiFab*>& a_x,
+    const amrex::Vector<const amrex::MultiFab*>& a_x,
     const amrex::Vector<amrex::MultiFab*>& a_Ax);
 
   void setUpPrecond(
     const amrex::Real a_dt, const amrex::Vector<const amrex::MultiFab*>& a_nE);
   void applyPrecond(
-    const amrex::Vector<amrex::MultiFab*>& a_v,
+    const amrex::Vector<const amrex::MultiFab*>& a_v,
     const amrex::Vector<amrex::MultiFab*>& a_Pv);
 
   void ionsBalance();
