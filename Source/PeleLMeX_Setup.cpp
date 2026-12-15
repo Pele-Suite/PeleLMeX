@@ -1207,7 +1207,9 @@ PeleLM::checkSetupParams()
 
   // Refinement ratios: the nodal projection takes 2 or 4, the same in every
   // direction.  With EB, AMReX's nodal RHS needs 2 below any level with cut
-  // cells (MLNodeLaplacian::compRHS), so EB runs keep to 2 for now.
+  // cells (MLNodeLaplacian::compRHS), so EB runs keep to 2 for now.  In RZ,
+  // the divergence-free face interpolation of the MAC velocities
+  // (FaceDivFree) takes 2 only.
   for (int lev = 0; lev < max_level; ++lev) {
     const amrex::IntVect& rr = refRatio(lev);
     const bool isotropic = (rr == amrex::IntVect(rr[0]));
@@ -1227,6 +1229,12 @@ PeleLM::checkSetupParams()
         "of 2 only");
     }
 #endif
+    if (geom[0].IsRZ() && rr[0] != 2) {
+      amrex::Abort(
+        "amr.ref_ratio: level " + std::to_string(lev) + " has " +
+        std::to_string(rr[0]) +
+        "; in RZ PeleLMeX supports a refinement ratio of 2 only");
+    }
   }
 
   // Ensure unsupported physics is not used with manifiold models

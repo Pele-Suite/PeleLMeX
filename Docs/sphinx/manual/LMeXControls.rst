@@ -69,7 +69,9 @@ Grid/AMR parameters
 
 Each ``amr.ref_ratio`` entry must be 2 or 4 (the same in every direction). With
 embedded boundaries only 2 is supported for now: AMReX's nodal projection does not
-handle a ratio of 4 below a level with cut cells.
+handle a ratio of 4 below a level with cut cells. In RZ (``geometry.coord_sys = 1``)
+only 2 is supported: AMReX's divergence-free interpolation of the face velocities
+takes 2 only there.
 
 Load balancing
 --------------
