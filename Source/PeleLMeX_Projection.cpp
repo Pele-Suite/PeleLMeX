@@ -155,35 +155,6 @@ PeleLM::initialProjection()
   // with a fresh setup
   m_nodalProjNeedReset = 1;
 
-  // Mesh mapping: correct the AmrWind-inherited sigma_x-only velocity
-  // update from MLNodeLaplacian::mknewu.  See velocityProjection for
-  // the derivation; the same correction applies here.
-  //
-  // Gated on AMREX_MLNODELAP_HAS_MKNEWU_HA: when the AMReX fix is present
-  // (updateVelocity/getFluxes route through the anisotropic mknewu_ha
-  // kernel automatically), this post-hoc correction is unnecessary and
-  // is compiled out.  This keeps PeleLMeX working against both pre- and
-  // post-fix AMReX.
-#if !defined(AMREX_MLNODELAP_HAS_MKNEWU_HA)
-  if (m_mesh_mapping) {
-    for (int lev = 0; lev <= finest_level; ++lev) {
-      auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
-      auto const& sigma_ma = sigma[lev]->const_arrays();
-      auto const& gp_ma = ldata_p->gp.const_arrays();
-      auto const& vel_ma = vel[lev]->arrays();
-      amrex::ParallelFor(
-        *vel[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
-          const amrex::Real sig_x = sigma_ma[box_no](i, j, k, 0);
-          const amrex::Real sig_n = sigma_ma[box_no](i, j, k, n);
-          vel_ma[box_no](i, j, k, n) +=
-            (sig_x - sig_n) * gp_ma[box_no](i, j, k, n);
-        });
-    }
-    amrex::Gpu::streamSynchronize();
-  }
-#endif
-
   // Mesh mapping: convert projected velocity back to physical space
   if (m_mesh_mapping) {
     for (int lev = 0; lev <= finest_level; ++lev) {
@@ -639,45 +610,6 @@ PeleLM::velocityProjection(
     GetVecOfPtrs(vel), GetVecOfPtrs(sigma), GetVecOfPtrs(rhs_cc), {},
     incremental, a_dt);
 
-  // Correct the AmrWind-inherited limitation in AMReX's nodal projector:
-  // MLNodeLaplacian::mknewu collapses the anisotropic sigma to sigma_x
-  // (the first component of the stored 3-component sigma) when applying
-  // the velocity update to all three components.  That means doNodalProject
-  // left us with
-  //     u_i = u_entry_i - sigma_x . (grad phi)_i
-  // instead of the correct
-  //     u_i = u_entry_i - sigma_i . (grad phi)_i
-  // After doNodalProject, ldata_p->gp holds grad phi (cell-centered,
-  // AMREX_SPACEDIM components).  Apply the per-component correction here
-  // so the mesh-mapping path produces the right answer even without an
-  // AMReX-level fix for mknewu.  Under identity mapping all sigma_i are
-  // equal and the correction is exactly zero, preserving byte-identity.
-  //
-  // Gated on AMREX_MLNODELAP_HAS_MKNEWU_HA: when the AMReX fix is present
-  // (updateVelocity/getFluxes route through the anisotropic mknewu_ha
-  // kernel automatically), this post-hoc correction is unnecessary and
-  // is compiled out.  This keeps PeleLMeX working against both pre- and
-  // post-fix AMReX.
-#if !defined(AMREX_MLNODELAP_HAS_MKNEWU_HA)
-  if (m_mesh_mapping) {
-    for (int lev = 0; lev <= finest_level; ++lev) {
-      auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
-      auto const& sigma_ma = sigma[lev]->const_arrays();
-      auto const& gp_ma = ldata_p->gp.const_arrays();
-      auto const& vel_ma = vel[lev]->arrays();
-      amrex::ParallelFor(
-        *vel[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
-          const amrex::Real sig_x = sigma_ma[box_no](i, j, k, 0);
-          const amrex::Real sig_n = sigma_ma[box_no](i, j, k, n);
-          vel_ma[box_no](i, j, k, n) +=
-            (sig_x - sig_n) * gp_ma[box_no](i, j, k, n);
-        });
-    }
-    amrex::Gpu::streamSynchronize();
-  }
-#endif
-
   // Mesh mapping: scale U^{n+1} back to physical space (u_i *= fac_i/J).
   if (m_mesh_mapping) {
     for (int lev = 0; lev <= finest_level; ++lev) {
@@ -783,13 +715,18 @@ PeleLM::doNodalProject(
     }
   }
 
-  // Setup NodalProjector.  With nodal_proj.use_mlhypre the projector is
-  // kept across projections: its composite solver (and solver setup, see
-  // nodal_proj.mlhypre_reuse_setup) is reused and its matrix updated in place
-  // from the current sigma, so sigma is always a MultiFab then.  Otherwise it
-  // is built per projection.
+  // Setup NodalProjector.  It is kept across projections, on the same grids,
+  // when sigma is a MultiFab (low Mach, mesh mapping): the operator's
+  // multigrid hierarchy, masks and EB data and the MLMG are reused, and
+  // project() hands the operator the current sigma, which rebuilds its
+  // coefficients and stencil.  With nodal_proj.use_mlhypre it is always kept:
+  // its composite solver (and solver setup, see nodal_proj.mlhypre_reuse_setup)
+  // is reused and its matrix updated in place from the current sigma, so
+  // sigma is always a MultiFab then.  A constant sigma (incompressible,
+  // without hypre) builds a projector per projection, whose constant-sigma
+  // kernels are cheaper.
   const bool const_sigma = (m_incompressible != 0) && !m_mesh_mapping;
-  const bool keep_projector = (m_nodal_use_mlhypre != 0);
+  const bool keep_projector = (m_nodal_use_mlhypre != 0) || !const_sigma;
   std::unique_ptr<Hydro::NodalProjector> local_projector;
   amrex::Vector<amrex::MultiFab> const_sigma_mf;
   Hydro::NodalProjector* nodal_projector = nullptr;
@@ -843,6 +780,13 @@ PeleLM::doNodalProject(
       m_nodalproj->setVelocity(a_vel);
       m_nodalproj->setSigma(sigma_ptrs);
       m_nodalproj->setSourceTerms(rhs_cc, rhs_nd);
+      // MLMG starts from phi: from zero, as a new projector does (the
+      // composite hypre solver keeps the previous phi as its initial guess)
+      if (m_nodal_use_mlhypre == 0) {
+        for (auto* phi : m_nodalproj->getPhi()) {
+          phi->setVal(0.0);
+        }
+      }
     }
     nodal_projector = m_nodalproj.get();
   }

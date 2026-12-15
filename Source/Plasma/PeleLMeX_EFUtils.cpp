@@ -257,19 +257,17 @@ PeleLM::fillPatchExtrap(
 
   int lev = 0;
   {
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PeleLMCCFillExtDirDummy>>
-      bndry_func(geom[lev], {m_bcrec_force}, PeleLMCCFillExtDirDummy{m_nAux});
+    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<amrex::FabFillNoOp>> bndry_func(
+      geom[lev], {m_bcrec_force}, amrex::FabFillNoOp{});
     FillPatchSingleLevel(
       *a_MF[lev], amrex::IntVect(a_nGrow), a_time, {a_MF[lev]}, {a_time}, 0, 0,
       nComp, geom[lev], bndry_func, 0);
   }
   for (lev = 1; lev <= finest_level; ++lev) {
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PeleLMCCFillExtDirDummy>>
-      crse_bndry_func(
-        geom[lev - 1], {m_bcrec_force}, PeleLMCCFillExtDirDummy{m_nAux});
-    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<PeleLMCCFillExtDirDummy>>
-      fine_bndry_func(
-        geom[lev], {m_bcrec_force}, PeleLMCCFillExtDirDummy{m_nAux});
+    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<amrex::FabFillNoOp>>
+      crse_bndry_func(geom[lev - 1], {m_bcrec_force}, amrex::FabFillNoOp{});
+    amrex::PhysBCFunct<amrex::GpuBndryFuncFab<amrex::FabFillNoOp>>
+      fine_bndry_func(geom[lev], {m_bcrec_force}, amrex::FabFillNoOp{});
     auto* mapper = getInterpolator();
     FillPatchTwoLevels(
       *a_MF[lev], amrex::IntVect(a_nGrow), a_time, {a_MF[lev - 1]}, {a_time},

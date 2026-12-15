@@ -5,7 +5,6 @@
 #include <AMReX_String.H>
 #include <AMReX_GMRES_MLMG.H>
 #include <string>
-#include <type_traits>
 #include <utility>
 #ifdef AMREX_USE_HYPRE
 #include <AMReX_HypreMLABecLap.H>
@@ -17,66 +16,15 @@
 #endif
 
 namespace {
-// MLCellLinOp's coarse/fine limiter (bound-preserving coarse/fine ghost
-// values: setCFLimiter, computeCFLimiter, tightenCFLimiter) is recent in
-// AMReX: detect it so that PeleLMeX still builds against an AMReX without it.
-template <typename Op, typename = void>
-struct HasCFLimiter : std::false_type
-{
-};
-template <typename Op>
-struct HasCFLimiter<
-  Op,
-  std::void_t<
-    decltype(std::declval<Op&>().setCFLimiter(true)),
-    decltype(std::declval<Op&>().hasCFLimiter()),
-    decltype(std::declval<Op&>().computeCFLimiter(
-      std::declval<const amrex::Vector<const amrex::MultiFab*>&>())),
-    decltype(std::declval<Op&>().tightenCFLimiter(
-      std::declval<const amrex::Vector<const amrex::MultiFab*>&>()))>>
-  : std::true_type
-{
-};
-
-// Turn the limiter on; returns false if the operator does not provide it.
-template <typename Op>
-bool
-enableCFLimiter(Op& a_op)
-{
-  if constexpr (HasCFLimiter<Op>::value) {
-    a_op.setCFLimiter(true);
-    return true;
-  } else {
-    amrex::ignore_unused(a_op);
-    return false;
-  }
-}
-
-template <typename Op>
-bool
-cfLimiterOn(const Op& a_op)
-{
-  if constexpr (HasCFLimiter<Op>::value) {
-    return a_op.hasCFLimiter();
-  } else {
-    amrex::ignore_unused(a_op);
-    return false;
-  }
-}
-
-// The operator holds the limiter weights, and only these calls change them.
-// Set them from a_sol: the largest that keep the coarse/fine ghost values of
-// a_sol between the coarse value and the first fine value.
+// The operator holds the coarse/fine limiter weights, and only these calls
+// change them. Set them from a_sol: the largest that keep the coarse/fine
+// ghost values of a_sol between the coarse value and the first fine value.
 template <typename Op>
 void
 cfLimiterCompute(Op& a_op, const amrex::Vector<amrex::MultiFab>& a_sol)
 {
-  if constexpr (HasCFLimiter<Op>::value) {
-    if (a_op.hasCFLimiter()) {
-      a_op.computeCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
-    }
-  } else {
-    amrex::ignore_unused(a_op, a_sol);
+  if (a_op.hasCFLimiter()) {
+    a_op.computeCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
   }
 }
 
@@ -86,14 +34,9 @@ template <typename Op>
 amrex::Long
 cfLimiterTighten(Op& a_op, const amrex::Vector<amrex::MultiFab>& a_sol)
 {
-  if constexpr (HasCFLimiter<Op>::value) {
-    if (a_op.hasCFLimiter()) {
-      return a_op.tightenCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
-    }
-  } else {
-    amrex::ignore_unused(a_op, a_sol);
-  }
-  return 0;
+  return a_op.hasCFLimiter()
+           ? a_op.tightenCFLimiter(amrex::GetVecOfConstPtrs(a_sol))
+           : 0;
 }
 } // namespace
 
@@ -140,12 +83,9 @@ DiffusionOp::DiffusionOp(
   // value and the first fine value, which prevents the high-order coarse/fine
   // stencil from driving them negative.
   if (m_cf_limit != 0 && a_bounded_fields) {
-    const bool ok = enableCFLimiter(*m_scal_solve_op) &&
-                    (!m_scal_apply_op || enableCFLimiter(*m_scal_apply_op));
-    if (!ok) {
-      amrex::Abort(
-        "diffusion.cf_limit requires an AMReX with "
-        "MLCellLinOp::setCFLimiter");
+    m_scal_solve_op->setCFLimiter(true);
+    if (m_scal_apply_op) {
+      m_scal_apply_op->setCFLimiter(true);
     }
   }
 }
@@ -574,7 +514,7 @@ DiffusionOp::diffuse_scalar(
       // Coarse/fine limiter (diffusion.cf_limit): weights from the initial
       // solution, then tighten them from the solution and re-solve until
       // they bound its ghost values.  getFluxes below uses the final weights.
-      const bool cf_on = cfLimiterOn(*m_scal_solve_op);
+      const bool cf_on = m_scal_solve_op->hasCFLimiter();
       cfLimiterCompute(*m_scal_solve_op, component);
       solve_once();
       bool cf_converged = !cf_on;
@@ -1944,15 +1884,11 @@ DiffusionTensorOp::compute_divtau(
           });
       }
       amrex::Gpu::streamSynchronize();
-#if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS) && !defined(AMREX_USE_EB)
       // The scaled face viscosity handles the normal-derivative part; the
       // transpose and bulk (cross) terms need the per-direction factors.
-      // (the operator is an MLEBTensorOp with EB, which has no mapping API;
-      // mesh mapping is rejected at runtime with EB anyway.)
       m_solve_op->setMappingFactors(
         lev, {AMREX_D_DECL(
                &mm->fac_fc(lev, 0), &mm->fac_fc(lev, 1), &mm->fac_fc(lev, 2))});
-#endif
     }
     m_solve_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
     m_solve_op->setLevelBC(lev, &vel[lev]);
@@ -2076,7 +2012,7 @@ DiffusionTensorOp::diffuse_velocity(
           });
       }
       amrex::Gpu::streamSynchronize();
-#if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS) && !defined(AMREX_USE_EB)
+#ifndef AMREX_USE_EB
       // The scaled face viscosity handles the normal-derivative part; the
       // transpose and bulk (cross) terms need the per-direction factors.
       m_solve_op->setMappingFactors(
@@ -2484,13 +2420,11 @@ DiffusionTensorOp::diffuse_velocity_composite(
 #else
     m_solve_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
     m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bface[lev]));
-#if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS)
     if (mesh_mapping) {
       m_solve_op->setMappingFactors(
         lev, {AMREX_D_DECL(
                &mm->fac_fc(lev, 0), &mm->fac_fc(lev, 1), &mm->fac_fc(lev, 2))});
     }
-#endif
 #endif
   }
   amrex::MLMG mlmg_tensor(*m_solve_op);

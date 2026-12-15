@@ -317,11 +317,12 @@ if(NOT PELE_ENABLE_EB)
     # Refinement ratio 4: the coarse/fine refluxing, interpolation and
     # projections across one ratio-4 level, closed (conservation to round-off)
     # and open (budgets with boundary fluxes). The enclosed flame on a coarser
-    # base grid, to step 6: past the regrid at step 5
+    # base grid, past its regrid at step 5. The cases run the framework's
+    # STEPS and check that step's plot file: no amr.max_step in OPTIONS
     pele_add_case(NAME enclosedflame-ratio4-${PELE_DIM}d EXE_DIR EnclosedFlame
                   INPUT enclosedflame-${PELE_DIM}d.inp CHECKS bounds conservation
                   OPTIONS amr.max_level=1 amr.ref_ratio=4 "amr.n_cell=64 64 8"
-                          amr.max_step=6 peleLM.num_init_iter=1)
+                          peleLM.num_init_iter=1)
     pele_add_case(NAME flamesheet-ratio4-${PELE_DIM}d EXE_DIR FlameSheet
                   INPUT flamesheet-drm19-${PELE_DIM}d.inp
                   CHECKS bounds conservation DOMAIN open QUANTITIES mass rhoh species
