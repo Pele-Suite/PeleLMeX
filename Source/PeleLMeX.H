@@ -17,6 +17,7 @@
 #include "PeleLMeX_BPatch.H"
 #include "PeleLMeX_MeshMap.H"
 #include "PeleLMeX_MeshMappedCellConsInterp.H"
+#include "PeleLMeX_StateInflow.H"
 
 #ifdef AMREX_USE_ASCENT
 #include <AMReX_Conduit_Blueprint.H>
@@ -1355,6 +1356,18 @@ public:
     const int lev,
     const amrex::Real a_time);
 
+  // With active inflow control, march through the turb data with the
+  // time-integrated controlled velocity (see fillTurbInflow)
+  void updateTurbConvectedDistance(const amrex::Real a_time);
+
+  // State inflow: map the scalar fields of the turbinflow files (temp,
+  // Y(<species>)) to the faces they feed (applyStateInflow, BCfill.H)
+  void initStateInflow();
+
+  // What the ext_dir fill functors need for the state inflow at a_time
+  // (empty without it); StateInflowBndryFunc adds each box's samplers.
+  StateInflowData stateInflowData(const amrex::Real a_time);
+
   // Inject synthetic turbulence into one inflow-adjacent ghost box. Wraps
   // the PelePhysics call so that the mesh-mapping case, which must supply
   // the injection face's physical cell-centre coordinates rather than let
@@ -2341,6 +2354,11 @@ public:
 
   // Turbulence injection
   std::unique_ptr<pele::physics::turbinflow::TurbInflow> turb_inflow;
+
+  // State inflow (temperature/species from the turbinflow files)
+  int m_turbinflow_state = 0; //!< peleLM.turbinflow_state: read the scalars
+  StateInflowMap m_state_inflow_h;
+  amrex::Gpu::DeviceVector<StateInflowMap> m_state_inflow_d;
   pele::physics::turbforcing::TurbForcing turb_forcing;
 
   // Diagnostics

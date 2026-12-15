@@ -45,6 +45,19 @@ PeleLM::initActiveControl()
       "active_control.flow_dir MUST be 0, 1 or 2 for X, Y and Z resp.");
   }
 
+  // The fuel-based control takes the inflow fuel density from bcnormal, which
+  // state inflow overrides on its face
+  if (
+    (m_ctrl_active != 0) && (m_ctrl_useTemp == 0) &&
+    (m_turbinflow_state != 0) &&
+    (m_state_inflow_h.face[stateInflowFace(m_ctrl_flameDir, false)].active !=
+     0)) {
+    amrex::Error(
+      "active_control with the fuel consumption (use_temp = 0) is not "
+      "supported with state inflow (peleLM.turbinflow_state) on its inflow "
+      "face: use active_control.use_temp = 1");
+  }
+
   // Initialize flow controller
   if (!hasFlowControllerData<ProbParm>::value) {
     amrex::Abort(

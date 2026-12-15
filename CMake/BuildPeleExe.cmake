@@ -33,6 +33,7 @@ function(build_pele_exe pele_exe_name pele_physics_lib_name)
        ${SRC_DIR}/PeleLMeX_Advection.cpp
        ${SRC_DIR}/PeleLMeX_BC.cpp
        ${SRC_DIR}/PeleLMeX_BCfill.H
+       ${SRC_DIR}/PeleLMeX_StateInflow.H
        ${SRC_DIR}/PeleLMeX_Data.cpp
        ${SRC_DIR}/PeleLMeX_Derive.H
        ${SRC_DIR}/PeleLMeX_Derive.cpp

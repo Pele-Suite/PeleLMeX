@@ -2,11 +2,19 @@
 #define PELELM_BCFILL
 #include <PeleLMeX_Index.H>
 #include <PeleLMeX_MeshMapEvaluator.H>
+#include <PeleLMeX_StateInflow.H>
 #include <pelelmex_prob.H>
 #include <PMFData.H>
+#include <turbinflow.H>
+#include <UnitConversions.H>
+#include <AMReX_GpuAsyncArray.H>
 #include <AMReX_PhysBCFunct.H>
 #include <AMReX_Geometry.H>
 #include <AMReX_REAL.H>
+
+#include <algorithm>
+#include <array>
+#include <memory>
 
 // Compute the boundary-face coordinate array x[] that gets passed to
 // the user's bcnormal.  The boundary-direction component (d == idir)
@@ -52,6 +60,219 @@ pelelm_bc_face_x(
   }
 }
 
+/**
+ * \brief Impose the sampled state of the (\p idir, \p sgn) face on s_ext.
+ *
+ * Called by the ext_dir fill functors right after bcnormal, for ghost cell
+ * \p iv with the same physical face coordinates \p x.  \p sgn = +1 is the
+ * low side.  No-op when there are no samplers (no state inflow, or a box away
+ * from its faces), the face has no state inflow, \p iv is beyond the domain
+ * in a non-periodic transverse direction (as for the injected velocity), \p x
+ * lies outside the file, or the composition is unset (no species from the
+ * file, none from bcnormal): the bcnormal values are then kept.
+ */
+AMREX_GPU_DEVICE AMREX_FORCE_INLINE void
+applyStateInflow(
+  const StateInflowData& a_sid,
+  amrex::IntVect const& iv,
+  amrex::GeometryData const& geom,
+  const amrex::Real x[AMREX_SPACEDIM],
+  const int idir,
+  const int sgn,
+  amrex::Real s_ext[NVAR]) noexcept
+{
+#if AMREX_SPACEDIM == 3
+  if (a_sid.sampler == nullptr) {
+    return;
+  }
+  const int f = stateInflowFace(idir, sgn < 0);
+  const StateInflowFace& face = a_sid.map->face[f];
+  if (face.active == 0) {
+    return;
+  }
+  const amrex::Box& domain = geom.Domain();
+  for (const int d : {face.tdir1, face.tdir2}) {
+    if (
+      (geom.isPeriodic(d) == 0) &&
+      (iv[d] < domain.smallEnd(d) || iv[d] > domain.bigEnd(d))) {
+      return;
+    }
+  }
+  const auto& sampler = a_sid.sampler[f];
+  // One stencil for all the sampled fields
+  pele::physics::turbinflow::TurbFileSampler::Stencil st;
+  if (!sampler.locate(x[face.tdir1], x[face.tdir2], st)) {
+    return; // outside the file: keep the bcnormal state
+  }
+
+  // Start from the bcnormal state
+  amrex::Real T = s_ext[TEMP];
+  amrex::Real Y[NUM_SPECIES];
+  const amrex::Real rho_bc = s_ext[DENSITY];
+  const amrex::Real rhoinv = (rho_bc > 0.0) ? 1.0 / rho_bc : 0.0;
+  for (int n = 0; n < NUM_SPECIES; ++n) {
+    Y[n] = s_ext[FIRSTSPEC + n] * rhoinv;
+  }
+
+  // scalar() stays within the values of its stencil, so the sampled fields
+  // keep the bounds of the file's data
+  if (face.temp_s >= 0) {
+    T = sampler.scalar(st, face.temp_s);
+  }
+  for (int n = 0; n < NUM_SPECIES; ++n) {
+    if (face.spec_s[n] >= 0) {
+      Y[n] = sampler.scalar(st, face.spec_s[n]);
+    }
+  }
+
+  // Sampled and bcnormal species together, or interpolated ones, need not
+  // sum to one exactly
+  amrex::Real sumY = 0.0;
+  for (auto& y : Y) {
+    y = amrex::max(y, amrex::Real(0.0));
+    sumY += y;
+  }
+  if (sumY <= 0.0) {
+    return; // no composition to impose: keep the bcnormal state
+  }
+  for (auto& y : Y) {
+    y /= sumY;
+  }
+
+  // EOS in CGS, state in MKS
+  namespace m2c = pele::physics::utilities::mks2cgs;
+  namespace c2m = pele::physics::utilities::cgs2mks;
+  auto eos = pele::physics::PhysicsType::eos();
+  amrex::Real rho_cgs = 0.0;
+  amrex::Real h_cgs = 0.0;
+  amrex::Real P_cgs = m2c::P(a_sid.p_amb);
+  eos.PYT2R(P_cgs, Y, T, rho_cgs);
+  eos.TY2H(T, Y, h_cgs);
+  const amrex::Real rho = c2m::Rho(rho_cgs);
+  s_ext[DENSITY] = rho;
+  for (int n = 0; n < NUM_SPECIES; ++n) {
+    s_ext[FIRSTSPEC + n] = rho * Y[n];
+  }
+  s_ext[RHOH] = rho * c2m::H(h_cgs);
+  s_ext[TEMP] = T;
+#else
+  amrex::ignore_unused(a_sid, iv, geom, x, idir, sgn, s_ext);
+#endif
+}
+
+/**
+ * \brief The boundary fill of ext_dir functor \p F (one with an
+ *        m_state_inflow and an m_map_eval), with the state inflow samplers
+ *        of each box it fills.
+ *
+ * TurbInflow::scalar_sampler() loads the part of the file that the positions
+ * it is given need, on this rank only, so a sampler is obtained for each box,
+ * from the physical transverse positions the functor will sample (those of
+ * pelelm_bc_face_x).  The samplers go to the device in a stream-ordered
+ * buffer.  Their keep handles can go once the kernels are launched: a chunk
+ * is only replaced after the device is synchronized.
+ *
+ * Without state inflow (no map), this is GpuBndryFuncFab<F>.
+ */
+template <class F>
+class StateInflowBndryFunc
+{
+public:
+  StateInflowBndryFunc(
+    const F& a_f,
+    pele::physics::turbinflow::TurbInflow* a_turb,
+    const StateInflowMap* a_map_h)
+    : m_f(a_f), m_turb(a_turb), m_map_h(a_map_h)
+  {
+  }
+
+  void operator()(
+    amrex::Box const& bx,
+    amrex::FArrayBox& dest,
+    const int dcomp,
+    const int numcomp,
+    amrex::Geometry const& geom,
+    const amrex::Real time,
+    const amrex::Vector<amrex::BCRec>& bcr,
+    const int bcomp,
+    const int orig_comp)
+  {
+#if AMREX_SPACEDIM == 3
+    if (m_f.m_state_inflow.map != nullptr) {
+      using Sampler = pele::physics::turbinflow::TurbFileSampler;
+      constexpr int nface = 2 * AMREX_SPACEDIM;
+      std::array<Sampler, nface> samplers{};
+      std::array<std::shared_ptr<const amrex::FArrayBox>, nface> keep;
+      bool any = false;
+      const amrex::Box& domain = geom.Domain();
+      const auto gd = geom.data();
+      for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
+        for (int high = 0; high < 2; ++high) {
+          const int f = stateInflowFace(dir, high != 0);
+          const StateInflowFace& face = m_map_h->face[f];
+          const bool beyond = (high != 0)
+                                ? bx.bigEnd(dir) > domain.bigEnd(dir)
+                                : bx.smallEnd(dir) < domain.smallEnd(dir);
+          if (face.active == 0 || !beyond || !anyExtDir(bcr, dir, high)) {
+            continue;
+          }
+          samplers[f] = m_turb->scalar_sampler(
+            dir,
+            (high != 0) ? amrex::Orientation::high : amrex::Orientation::low,
+            time, positions(face.tdir1, bx, gd), positions(face.tdir2, bx, gd),
+            keep[f]);
+          any = true;
+        }
+      }
+      if (any) {
+        amrex::Gpu::AsyncArray<Sampler> d_samplers(samplers.data(), nface);
+        F f = m_f;
+        f.m_state_inflow.sampler = d_samplers.data();
+        amrex::GpuBndryFuncFab<F> fill(f);
+        fill(bx, dest, dcomp, numcomp, geom, time, bcr, bcomp, orig_comp);
+        return;
+      }
+    }
+#endif
+    amrex::GpuBndryFuncFab<F> fill(m_f);
+    fill(bx, dest, dcomp, numcomp, geom, time, bcr, bcomp, orig_comp);
+  }
+
+private:
+  static bool anyExtDir(
+    const amrex::Vector<amrex::BCRec>& bcr, const int dir, const int high)
+  {
+    return std::ranges::any_of(bcr, [=](const amrex::BCRec& b) {
+      return ((high != 0) ? b.hi(dir) : b.lo(dir)) == amrex::BCType::ext_dir;
+    });
+  }
+
+  //! Physical cell-centre positions along \p d over \p bx, as
+  //! pelelm_bc_face_x computes them for the tangential directions.  Cells
+  //! beyond a non-periodic boundary are not sampled (applyStateInflow): they
+  //! take the position of the last cell inside, so that the sampler loads
+  //! only what the domain needs.
+  amrex::Vector<amrex::Real> positions(
+    const int d, amrex::Box const& bx, amrex::GeometryData const& gd) const
+  {
+    const amrex::Box& domain = gd.Domain();
+    const bool periodic = gd.isPeriodic(d) != 0;
+    amrex::Vector<amrex::Real> x(bx.length(d));
+    for (int i = 0; i < static_cast<int>(x.size()); ++i) {
+      int c = bx.smallEnd(d) + i;
+      if (!periodic) {
+        c = amrex::Clamp(c, domain.smallEnd(d), domain.bigEnd(d));
+      }
+      x[i] = x_phys_cc_periodic(m_f.m_map_eval, d, c, gd);
+    }
+    return x;
+  }
+
+  F m_f;
+  pele::physics::turbinflow::TurbInflow* m_turb = nullptr;
+  const StateInflowMap* m_map_h = nullptr;
+};
+
 template <typename T>
 struct PeleLMCCFillExtDirState
 {
@@ -61,6 +282,8 @@ struct PeleLMCCFillExtDirState
   const int m_nAux;
   int m_do_turbInflow = 0;
   MeshMapEvaluator m_map_eval{}; // defaults to Identity (no mesh mapping)
+  // Sampled temperature/species imposed after bcnormal (none by default)
+  StateInflowData m_state_inflow{};
   int m_do_inlet_from_plane = 0;
   int m_inlet_from_plane_dir = -1;
   // When != 0 (peleLM.recycling_mode = full), the pre-loaded ghost value on
@@ -77,12 +300,14 @@ struct PeleLMCCFillExtDirState
     int do_inletFromPlane,
     int inlet_plane_dir,
     int recycling_full,
-    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{},
+    const StateInflowData& a_state_inflow = StateInflowData{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
       m_do_turbInflow(do_turbInflow),
       m_map_eval(a_map_eval),
+      m_state_inflow(a_state_inflow),
       m_do_inlet_from_plane(do_inletFromPlane),
       m_inlet_from_plane_dir(inlet_plane_dir),
       m_recycling_full(recycling_full)
@@ -194,6 +419,7 @@ struct PeleLMCCFillExtDirState
 
     // bcnormal() is defined in pelelmex_prob.H in problem directory in /Exec
     T::bcnormal(x, s_in, s_ext, idir, sgn, time, geom, *lprobparm, lpmfdata);
+    applyStateInflow(m_state_inflow, iv, geom, x, idir, sgn, s_ext);
 
     for (int n = 0; n < ncomp; ++n) {
       if (
@@ -292,17 +518,21 @@ struct PeleLMCCFillExtDirSpec
   pele::physics::PMF::PmfData::DataContainer const* lpmfdata;
   const int m_nAux;
   MeshMapEvaluator m_map_eval{};
+  // Sampled temperature/species imposed after bcnormal (none by default)
+  StateInflowData m_state_inflow{};
 
   AMREX_GPU_HOST
   constexpr PeleLMCCFillExtDirSpec(
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{},
+    const StateInflowData& a_state_inflow = StateInflowData{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
-      m_map_eval(a_map_eval)
+      m_map_eval(a_map_eval),
+      m_state_inflow(a_state_inflow)
   {
   }
 
@@ -386,6 +616,7 @@ struct PeleLMCCFillExtDirSpec
         // /Exec
         T::bcnormal(
           x, s_in, s_ext, idir, sgn, time, geom, *lprobparm, lpmfdata);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, sgn, s_ext);
 
         for (int k = n; k < NUM_SPECIES; ++k) {
           if (mask[k] == mask[n]) {
@@ -405,17 +636,21 @@ struct PeleLMCCFillExtDirDens
   pele::physics::PMF::PmfData::DataContainer const* lpmfdata;
   const int m_nAux;
   MeshMapEvaluator m_map_eval{};
+  // Sampled temperature/species imposed after bcnormal (none by default)
+  StateInflowData m_state_inflow{};
 
   AMREX_GPU_HOST
   constexpr PeleLMCCFillExtDirDens(
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{},
+    const StateInflowData& a_state_inflow = StateInflowData{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
-      m_map_eval(a_map_eval)
+      m_map_eval(a_map_eval),
+      m_state_inflow(a_state_inflow)
   {
   }
 
@@ -461,6 +696,7 @@ struct PeleLMCCFillExtDirDens
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, 1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
 
@@ -480,6 +716,7 @@ struct PeleLMCCFillExtDirDens
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
       }
@@ -585,17 +822,21 @@ struct PeleLMCCFillExtDirTemp
   pele::physics::PMF::PmfData::DataContainer const* lpmfdata;
   const int m_nAux;
   MeshMapEvaluator m_map_eval{};
+  // Sampled temperature/species imposed after bcnormal (none by default)
+  StateInflowData m_state_inflow{};
 
   AMREX_GPU_HOST
   constexpr PeleLMCCFillExtDirTemp(
     ProbParm const* a_prob_parm,
     pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
     int a_nAux,
-    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
+    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{},
+    const StateInflowData& a_state_inflow = StateInflowData{})
     : lprobparm(a_prob_parm),
       lpmfdata(a_pmf_data),
       m_nAux(a_nAux),
-      m_map_eval(a_map_eval)
+      m_map_eval(a_map_eval),
+      m_state_inflow(a_state_inflow)
   {
   }
 
@@ -640,6 +881,7 @@ struct PeleLMCCFillExtDirTemp
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, 1, s_ext);
 
         state(iv, dcomp) = s_ext[TEMP];
 
@@ -659,6 +901,7 @@ struct PeleLMCCFillExtDirTemp
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
+        applyStateInflow(m_state_inflow, iv, geom, x, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[TEMP];
       }
