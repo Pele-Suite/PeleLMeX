@@ -22,10 +22,11 @@ DiffusionOp*
 PeleLM::getMCDiffusionOp(const int ncomp)
 {
   // One operator per size: the species and auxiliary solves alternate, and
-  // a single cached operator was rebuilt at each switch
+  // a single cached operator was rebuilt at each switch.  Both carry bounded
+  // fields (species, auxiliary scalars).
   auto& op = m_mcdiffusion_op[ncomp];
   if (!op) {
-    op = std::make_unique<DiffusionOp>(this, ncomp);
+    op = std::make_unique<DiffusionOp>(this, ncomp, /*a_bounded_fields=*/true);
   }
   return op.get();
 }
