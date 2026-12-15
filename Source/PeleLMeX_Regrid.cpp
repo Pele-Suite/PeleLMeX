@@ -37,75 +37,12 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
         amrex::Print() << " Load balancing level 0 \n";
       }
 
-      int remakeLevel = 0;
-
       computeCosts(0);
 
-      // Use efficiency: average MPI rank cost / max cost
-      amrex::Real currentEfficiency = 0.0;
-      amrex::Real testEfficiency = 0.0;
-
       amrex::DistributionMapping test_dmap;
-      // Build the test dmap, w/o braodcasting
-      if (m_loadBalanceMethod == LoadBalanceMethod::SFC) {
-
-        test_dmap = amrex::DistributionMapping::makeSFC(
-          *m_costs[0], currentEfficiency, testEfficiency, false,
-          amrex::ParallelDescriptor::IOProcessorNumber());
-
-      } else if (m_loadBalanceMethod == LoadBalanceMethod::Knapsack) {
-
-        const amrex::Real navg =
-          static_cast<amrex::Real>(grids[0].size()) /
-          static_cast<amrex::Real>(amrex::ParallelDescriptor::NProcs());
-        const int nmax = static_cast<int>(amrex::max<amrex::Real>(
-          std::round(m_loadBalanceKSfactor * navg), std::ceil(navg)));
-        test_dmap = amrex::DistributionMapping::makeKnapSack(
-          *m_costs[0], currentEfficiency, testEfficiency, nmax, false,
-          amrex::ParallelDescriptor::IOProcessorNumber());
-      }
-
-      // IO proc determine if the test dmap offers significant improvements
       if (
-        (m_loadBalanceEffRatioThreshold > 0.0) &&
-        (amrex::ParallelDescriptor::MyProc() ==
-         amrex::ParallelDescriptor::IOProcessorNumber())) {
-        remakeLevel = static_cast<int>(
-          (remakeLevel != 0) ||
-          (testEfficiency >
-           m_loadBalanceEffRatioThreshold * currentEfficiency));
-      }
-      amrex::ParallelDescriptor::Bcast(
-        &remakeLevel, 1, amrex::ParallelDescriptor::IOProcessorNumber());
-
-      if (m_verbose > 1 && (remakeLevel != 0)) {
-        amrex::Print() << " Current LoadBalancing efficiency: "
-                       << currentEfficiency << "\n"
-                       << " Test LoadBalancing efficiency: " << testEfficiency
-                       << " \n";
-      }
-
-      // Bcast the test dmap and remake level
-      if (remakeLevel != 0) {
-        amrex::Vector<int> pmap;
-        if (
-          amrex::ParallelDescriptor::MyProc() ==
-          amrex::ParallelDescriptor::IOProcessorNumber()) {
-          pmap = test_dmap.ProcessorMap();
-        } else {
-#pragma GCC diagnostic ignored "-Wnull-dereference"
-          pmap.resize(static_cast<std::size_t>(grids[0].size()));
-        }
-        amrex::ParallelDescriptor::Bcast(
-          pmap.data(), pmap.size(),
-          amrex::ParallelDescriptor::IOProcessorNumber());
-
-        if (
-          amrex::ParallelDescriptor::MyProc() !=
-          amrex::ParallelDescriptor::IOProcessorNumber()) {
-          test_dmap = amrex::DistributionMapping(pmap);
-        }
-
+        balancedDistributionMap(
+          *m_costs[0], m_loadBalanceMethod, test_dmap, "LoadBalancing", 1)) {
         RemakeLevel(0, time, grids[0], test_dmap);
         SetDistributionMap(0, test_dmap);
       }
@@ -167,35 +104,25 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
             amrex::LayoutData<amrex::Real> new_cost(new_ba, new_dmap);
             computeCosts(lev, new_cost, m_loadBalanceCost);
 
+            // Every rank builds the same map from the gathered costs
+            amrex::Vector<amrex::Real> costsVec(new_ba.size());
+            amrex::ParallelDescriptor::GatherLayoutDataToVector(
+              new_cost, costsVec,
+              amrex::ParallelContext::IOProcessorNumberSub());
+            amrex::ParallelDescriptor::Bcast(
+              costsVec.data(), costsVec.size(),
+              amrex::ParallelContext::IOProcessorNumberSub());
+            amrex::Real efficiency = 0.0;
             if (m_loadBalanceMethod == LoadBalanceMethod::SFC) {
-              amrex::Vector<amrex::Real> costsVec(new_ba.size());
-              amrex::ParallelDescriptor::GatherLayoutDataToVector(
-                new_cost, costsVec,
-                amrex::ParallelContext::IOProcessorNumberSub());
-              amrex::ParallelDescriptor::Bcast(
-                costsVec.data(), costsVec.size(),
-                amrex::ParallelContext::IOProcessorNumberSub());
-              amrex::Real efficiency;
               new_dmap = amrex::DistributionMapping::makeSFC(
                 costsVec, new_ba, efficiency);
-
             } else if (m_loadBalanceMethod == LoadBalanceMethod::Knapsack) {
-
-              const amrex::Real navg =
-                static_cast<amrex::Real>(new_ba.size()) /
-                static_cast<amrex::Real>(amrex::ParallelDescriptor::NProcs());
-              const int nmax = static_cast<int>(amrex::max<amrex::Real>(
-                std::round(m_loadBalanceKSfactor * navg), std::ceil(navg)));
-              amrex::Vector<amrex::Real> costsVec(new_ba.size());
-              amrex::ParallelDescriptor::GatherLayoutDataToVector(
-                new_cost, costsVec,
-                amrex::ParallelContext::IOProcessorNumberSub());
-              amrex::ParallelDescriptor::Bcast(
-                costsVec.data(), costsVec.size(),
-                amrex::ParallelContext::IOProcessorNumberSub());
-              amrex::Real efficiency;
               new_dmap = amrex::DistributionMapping::makeKnapSack(
-                costsVec, efficiency, nmax);
+                costsVec, efficiency, knapsackMaxBoxes(new_ba.size()));
+            } else if (m_loadBalanceMethod == LoadBalanceMethod::RoundRobin) {
+              new_dmap.RoundRobinProcessorMap(
+                amrex::DistributionMapping::ConvertCostRealToLong(costsVec),
+                amrex::ParallelDescriptor::NProcs());
             }
 
             // Let's see if we can get a better dmap
@@ -207,77 +134,10 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
 
             // Try to build a new dmap with the same old grid
             new_ba = grids[lev];
-            amrex::DistributionMapping test_dmap;
-
             computeCosts(lev);
-
-            // Use efficiency: average MPI rank cost / max cost
-            amrex::Real currentEfficiency = 0.0;
-            amrex::Real testEfficiency = 0.0;
-
-            // Build the test dmap, w/o braodcasting
-            if (m_loadBalanceMethod == LoadBalanceMethod::SFC) {
-
-              test_dmap = amrex::DistributionMapping::makeSFC(
-                *m_costs[lev], currentEfficiency, testEfficiency, false,
-                amrex::ParallelDescriptor::IOProcessorNumber());
-
-            } else if (m_loadBalanceMethod == LoadBalanceMethod::Knapsack) {
-
-              const amrex::Real navg =
-                static_cast<amrex::Real>(new_ba.size()) /
-                static_cast<amrex::Real>(amrex::ParallelDescriptor::NProcs());
-              const int nmax = static_cast<int>(amrex::max<amrex::Real>(
-                std::round(m_loadBalanceKSfactor * navg), std::ceil(navg)));
-              test_dmap = amrex::DistributionMapping::makeKnapSack(
-                *m_costs[lev], currentEfficiency, testEfficiency, nmax, false,
-                amrex::ParallelDescriptor::IOProcessorNumber());
-            }
-
-            // IO proc determine if the test dmap offers significant
-            // improvements
-            if (
-              (m_loadBalanceEffRatioThreshold > 0.0) &&
-              (amrex::ParallelDescriptor::MyProc() ==
-               amrex::ParallelDescriptor::IOProcessorNumber())) {
-              remakeLevel = static_cast<int>(
-                (remakeLevel != 0) ||
-                (testEfficiency >
-                 m_loadBalanceEffRatioThreshold * currentEfficiency));
-            }
-            amrex::ParallelDescriptor::Bcast(
-              &remakeLevel, 1, amrex::ParallelDescriptor::IOProcessorNumber());
-
-            if (m_verbose > 1 && (remakeLevel != 0)) {
-              amrex::Print()
-                << " Current LoadBalancing efficiency: " << currentEfficiency
-                << "\n"
-                << " Test LoadBalancing efficiency: " << testEfficiency
-                << " \n";
-            }
-
-            // Bcast the test dmap if we plan on remaking the level
-            if (remakeLevel != 0) {
-              amrex::Vector<int> pmap;
-              if (
-                amrex::ParallelDescriptor::MyProc() ==
-                amrex::ParallelDescriptor::IOProcessorNumber()) {
-                pmap = test_dmap.ProcessorMap();
-              } else {
-#pragma GCC diagnostic ignored "-Wnull-dereference"
-                pmap.resize(static_cast<std::size_t>(new_ba.size()));
-              }
-              amrex::ParallelDescriptor::Bcast(
-                pmap.data(), pmap.size(),
-                amrex::ParallelDescriptor::IOProcessorNumber());
-
-              if (
-                amrex::ParallelDescriptor::MyProc() !=
-                amrex::ParallelDescriptor::IOProcessorNumber()) {
-                test_dmap = amrex::DistributionMapping(pmap);
-              }
-              new_dmap = test_dmap;
-            }
+            remakeLevel = static_cast<int>(balancedDistributionMap(
+              *m_costs[lev], m_loadBalanceMethod, new_dmap, "LoadBalancing",
+              1));
           }
 
           if (remakeLevel != 0) {
@@ -605,6 +465,91 @@ PeleLM::ClearLevel(const int lev)
   m_cellVol[lev].clear();
   // Recycling-plane storage covers all current levels; flag for rebuild.
   m_recycling_needs_rebuild = true;
+}
+
+int
+PeleLM::knapsackMaxBoxes(const amrex::Long a_nboxes) const
+{
+  const amrex::Real navg =
+    static_cast<amrex::Real>(a_nboxes) /
+    static_cast<amrex::Real>(amrex::ParallelDescriptor::NProcs());
+  return static_cast<int>(amrex::max<amrex::Real>(
+    std::round(m_loadBalanceKSfactor * navg), std::ceil(navg)));
+}
+
+bool
+PeleLM::balancedDistributionMap(
+  const amrex::LayoutData<amrex::Real>& a_costs,
+  const int a_method,
+  amrex::DistributionMapping& a_dmap,
+  const std::string& a_what,
+  const int a_verbose)
+{
+  // No cost yet (the chemistry function-call counts before the first
+  // reaction step): nothing to balance, and no efficiency (AMReX divides by
+  // the largest cost per rank). Keep the map.
+  amrex::Real totalCost = 0.0;
+  for (amrex::MFIter mfi(a_costs); mfi.isValid(); ++mfi) {
+    totalCost += a_costs[mfi];
+  }
+  amrex::ParallelDescriptor::ReduceRealSum(totalCost);
+  if (totalCost <= 0.0) {
+    a_dmap = a_costs.DistributionMap();
+    return false;
+  }
+
+  // Efficiency: mean cost per rank over the largest. Both are set on the IO
+  // rank only, which builds the map and broadcasts it.
+  const int root = amrex::ParallelDescriptor::IOProcessorNumber();
+  const bool isRoot = amrex::ParallelDescriptor::MyProc() == root;
+  amrex::Real currentEfficiency = 0.0;
+  amrex::Real testEfficiency = 0.0;
+
+  if (a_method == LoadBalanceMethod::SFC) {
+    a_dmap = amrex::DistributionMapping::makeSFC(
+      a_costs, currentEfficiency, testEfficiency, true, root);
+  } else if (a_method == LoadBalanceMethod::Knapsack) {
+    a_dmap = amrex::DistributionMapping::makeKnapSack(
+      a_costs, currentEfficiency, testEfficiency,
+      knapsackMaxBoxes(a_costs.size()), true, root);
+  } else if (a_method == LoadBalanceMethod::RoundRobin) {
+    // As makeSFC and makeKnapSack do: built on the root, unsorted (sorting
+    // takes a collective), then broadcast
+    amrex::Vector<amrex::Real> rcost(a_costs.size());
+    amrex::ParallelDescriptor::GatherLayoutDataToVector(a_costs, rcost, root);
+    amrex::Vector<int> pmap(a_costs.size());
+    if (isRoot) {
+      amrex::DistributionMapping test_dmap;
+      test_dmap.RoundRobinProcessorMap(
+        amrex::DistributionMapping::ConvertCostRealToLong(rcost),
+        amrex::ParallelDescriptor::NProcs(), false);
+      amrex::DistributionMapping::ComputeDistributionMappingEfficiency(
+        a_costs.DistributionMap(), rcost, &currentEfficiency);
+      amrex::DistributionMapping::ComputeDistributionMappingEfficiency(
+        test_dmap, rcost, &testEfficiency);
+      pmap = test_dmap.ProcessorMap();
+    }
+    amrex::ParallelDescriptor::Bcast(pmap.data(), pmap.size(), root);
+    a_dmap = amrex::DistributionMapping(std::move(pmap));
+  } else {
+    amrex::Abort("PeleLM::balancedDistributionMap: unknown method");
+  }
+
+  // The IO rank decides whether the new map is better enough
+  int better = 0;
+  if (isRoot && m_loadBalanceEffRatioThreshold > 0.0) {
+    better = static_cast<int>(
+      testEfficiency > m_loadBalanceEffRatioThreshold * currentEfficiency);
+  }
+  amrex::ParallelDescriptor::Bcast(&better, 1, root);
+
+  if (m_verbose > a_verbose && better != 0) {
+    amrex::Print() << " Current " << a_what
+                   << " efficiency: " << currentEfficiency << "\n"
+                   << " Test " << a_what << " efficiency: " << testEfficiency
+                   << " \n";
+  }
+  return better != 0;
 }
 
 void

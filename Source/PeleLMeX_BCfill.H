@@ -850,28 +850,6 @@ struct PeleLMCCFillExtDirPhiV
 };
 #endif
 
-struct PeleLMCCFillExtDirDummy
-{
-  const int m_nAux;
-
-  AMREX_GPU_HOST
-  constexpr PeleLMCCFillExtDirDummy(int a_nAux) : m_nAux(a_nAux) {}
-
-  AMREX_GPU_DEVICE
-  void operator()(
-    const amrex::IntVect& /*iv*/,
-    amrex::Array4<amrex::Real> const& /*dummy*/,
-    const int /*dcomp*/,
-    const int /*numcomp*/,
-    amrex::GeometryData const& /*geom*/,
-    const amrex::Real /*time*/,
-    const amrex::BCRec* /*bcr*/,
-    const int /*bcomp*/,
-    const int /*orig_comp*/) const
-  {
-  }
-};
-
 //
 // A dummy function because FillPatch requires something to exist for filling
 // dirichlet boundary conditions, even if we know we cannot have an ext_dir BC.

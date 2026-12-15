@@ -426,6 +426,37 @@ public:
     const int a_lev, amrex::LayoutData<amrex::Real>& a_costs, int a_costMethod);
 
   /**
+   * \brief A load-balanced DistributionMapping of the boxes of \p a_costs,
+   *        and whether it is better enough than theirs to use
+   *
+   * The IO rank builds it (\p a_method: SFC, Knapsack or RoundRobin) and
+   * broadcasts it, and decides from the two efficiencies (mean cost per rank
+   * over the largest) against load_balancing_efficiency_threshold. With no
+   * cost on any box (chemistry function calls before the first step) it
+   * keeps the current map.
+   * \param a_costs LayoutData holding the cost for each box, on its current
+   *        DistributionMapping
+   * \param a_method load balancing method
+   * \param a_dmap the balanced DistributionMapping, on every rank
+   * \param a_what what is balanced, for the verbose output
+   * \param a_verbose the verbosity above which the efficiencies are printed
+   * \return whether to use \p a_dmap, on every rank
+   */
+  bool balancedDistributionMap(
+    const amrex::LayoutData<amrex::Real>& a_costs,
+    int a_method,
+    amrex::DistributionMapping& a_dmap,
+    const std::string& a_what,
+    int a_verbose);
+
+  /**
+   * \brief Most boxes one rank takes in a knapsack balance of \p a_nboxes
+   *        boxes: m_loadBalanceKSfactor times the mean, rounded, and at least
+   *        the mean
+   */
+  [[nodiscard]] int knapsackMaxBoxes(amrex::Long a_nboxes) const;
+
+  /**
    * \brief Create/update the DMap used for chemistry on all levels
    */
   void loadBalanceChem();
