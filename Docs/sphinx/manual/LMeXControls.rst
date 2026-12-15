@@ -49,21 +49,24 @@ to use this capability and the
 `PelePhysics  documentation <https://pele-suite.github.io/PelePhysics/Utility.html#turbulent-inflows>`_
 for the relevant input file flags.
 
-If the turbulence file carries scalar fields (``SCALARS_V1`` trailer, written by the
-PelePhysics ``TurbInflowGenerator`` with ``scalars = temp Y(O2) ...``), PeleLMeX also
-imposes the temperature and species mass fractions on the face that file feeds.
-The recognized names are ``temp`` and ``Y(<species>)`` (others are reported and
-ignored). After ``bcnormal`` has been called, the sampled values replace its
+With ``peleLM.turbinflow_state = 1`` (default 0), PeleLMeX also imposes the
+temperature and species mass fractions on the face a turbulence file feeds, from
+the file's scalar fields (``SCALARS_V1`` trailer, written by the PelePhysics
+``TurbInflowGenerator`` with ``scalars = temp Y(O2) ...``). Without it, the scalar
+fields are not read. The recognized names are ``temp`` and ``Y(<species>)`` (others
+are reported and ignored); the run aborts if no file has one. After ``bcnormal`` has been called, the sampled values replace its
 temperature and mass fractions. Whatever the file does not supply is kept. The
 mass fractions are normalized, and the density, ``rhoY`` and ``rhoH`` are
-recomputed from the EOS at the ambient pressure. Positions outside the file keep
-the ``bcnormal`` state. The sampled scalars stay within the range of the file
+recomputed from the EOS at the ambient pressure. Positions outside the file, ghost
+cells beyond the domain in a non-periodic transverse direction, and cells with no
+mass fractions from either source keep the ``bcnormal`` state. The sampled scalars stay within the range of the file
 values around them (PelePhysics limits their interpolation), so sharp fronts
 do not overshoot. The file's velocity is injected as usual and added to the
 ``bcnormal`` velocity, so a file holding the full velocity of a precursor should
 be used with a ``bcnormal`` that sets no mean velocity on that face. At most one
 file per face may carry scalar fields; this is 3D only, like ``TurbInflow``, and
-needs a reacting (not incompressible) run.
+needs a reacting (not incompressible) run. Active control on the fuel
+(``active_control.use_temp = 0``) is not supported on a face with state inflow.
 
 Grid/AMR parameters
 -------------------

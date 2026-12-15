@@ -30,11 +30,12 @@ which the CTest tests (`turbinflow-*`, `Tests/CMakeLists.txt`) run.
 
 A turbulence file may carry scalar fields next to the velocity (`SCALARS_V1`
 trailer, written by the PelePhysics `TurbInflowGenerator` with
-`scalars = temp Y(O2) ...`).  PeleLMeX imposes `temp` and `Y(<species>)` on the
-face it feeds, on top of `bcnormal`, and recomputes density and rhoH from the
-EOS.  `input.3d_StateInflow` injects `TurbState`, i.e. `TurbTEST` plus
+`scalars = temp Y(O2) ...`).  With `peleLM.turbinflow_state = 1`, PeleLMeX
+imposes `temp` and `Y(<species>)` on the face it feeds, on top of `bcnormal`,
+and recomputes density and rhoH from the EOS (see LMeXControls.rst).  `input.3d_StateInflow` injects `TurbState`, i.e. `TurbTEST` plus
 analytic fields (`state_inflow_test.py make TurbFileHIT/TurbTEST TurbState`),
 and `state_inflow_test.py check ghostState_` scores the dumped inflow ghost
 layers against them; with `geometry.mesh_mapping = TanhStretchMap` it checks
 the sampling at the physical positions (`--map tanh`).  The `state` step of
-`regtest_checks.sh` (CTest `turbinflow-state-3d`) runs both.
+`regtest_checks.sh` (CTest `turbinflow-state-3d`) runs both, then a run with
+walls in x and a file non-periodic in x, and one with the flag off.
