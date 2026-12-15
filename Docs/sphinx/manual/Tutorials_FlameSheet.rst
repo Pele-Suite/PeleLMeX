@@ -75,8 +75,8 @@ When running serial, a single box is used on the base level as the ``amr.max_gri
 number of cells in each direction. When running parallel, the base grid will be chopped into smaller
 boxes in the limit that no box smaller than the ``amr.blocking_factor`` can be created (16 :math:`^2` here).
 
-The refinement ratio between each level is set to 2; `PeleLMeX` also supports a refinement
-ratio of 4, except with embedded boundaries or in RZ. Regrid operation will be performed every 5 steps. ``amr.n_error_buf`` specifies,
+The refinement ratio between each level is set to 2 (see :ref:`the supported ratios <ssec:refRatio>`).
+Regrid operation will be performed every 5 steps. ``amr.n_error_buf`` specifies,
 for each level, the number of buffer cells used around the cell tagged for refinement, while ``amr.grid_eff``
 describes the grid efficiency, i.e. how much of the new grid contains tagged cells. Higher values lead
 to tighter grids around the tagged cells.

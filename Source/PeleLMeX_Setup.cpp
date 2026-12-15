@@ -1205,35 +1205,27 @@ PeleLM::checkSetupParams()
 {
   BL_PROFILE("PeleLMeX::checkSetupParams()");
 
-  // Refinement ratios: the nodal projection takes 2 or 4, the same in every
-  // direction.  With EB, AMReX's nodal RHS needs 2 below any level with cut
-  // cells (MLNodeLaplacian::compRHS), so EB runs keep to 2 for now.  In RZ,
-  // the divergence-free face interpolation of the MAC velocities
-  // (FaceDivFree) takes 2 only.
+  // Refinement ratios: 2 or 4 (AMReX's nodal solver), the same in every
+  // direction.  Only 2 with EB (MLNodeLaplacian::compRHS below cut cells)
+  // and in RZ (FaceDivFree interpolation).
+  std::string only2;
+  if (geom[0].IsRZ()) {
+    only2 = "in RZ";
+  }
+#ifdef AMREX_USE_EB
+  only2 = "with embedded boundaries";
+#endif
   for (int lev = 0; lev < max_level; ++lev) {
     const amrex::IntVect& rr = refRatio(lev);
-    const bool isotropic = (rr == amrex::IntVect(rr[0]));
-    if (!isotropic || (rr[0] != 2 && rr[0] != 4)) {
+    const int r = rr[0];
+    if (rr != r || (r != 2 && (r != 4 || !only2.empty()))) {
       std::ostringstream msg;
       msg << "amr.ref_ratio: level " << lev << " has " << rr
-          << "; PeleLMeX supports refinement ratios of 2 or 4, the same in "
-             "every direction";
+          << "; PeleLMeX supports "
+          << (only2.empty()
+                ? "refinement ratios of 2 or 4, the same in every direction"
+                : "a refinement ratio of 2 only " + only2);
       amrex::Abort(msg.str());
-    }
-#ifdef AMREX_USE_EB
-    if (rr[0] != 2) {
-      amrex::Abort(
-        "amr.ref_ratio: level " + std::to_string(lev) + " has " +
-        std::to_string(rr[0]) +
-        "; with embedded boundaries PeleLMeX supports a refinement ratio "
-        "of 2 only");
-    }
-#endif
-    if (geom[0].IsRZ() && rr[0] != 2) {
-      amrex::Abort(
-        "amr.ref_ratio: level " + std::to_string(lev) + " has " +
-        std::to_string(rr[0]) +
-        "; in RZ PeleLMeX supports a refinement ratio of 2 only");
     }
   }
 

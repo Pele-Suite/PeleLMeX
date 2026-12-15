@@ -67,11 +67,11 @@ Grid/AMR parameters
 
     peleLM.max_grid_size_chem = 32         # [OPT, DEF="None"] Max box size for the Chemistry BoxArray
 
-Each ``amr.ref_ratio`` entry must be 2 or 4 (the same in every direction). With
-embedded boundaries only 2 is supported for now: AMReX's nodal projection does not
-handle a ratio of 4 below a level with cut cells. In RZ (``geometry.coord_sys = 1``)
-only 2 is supported: AMReX's divergence-free interpolation of the face velocities
-takes 2 only there.
+.. _ssec:refRatio:
+
+Each ``amr.ref_ratio`` entry must be 2 or 4, the same in every direction. With
+embedded boundaries, and in RZ (``geometry.coord_sys = 1``), only 2 is supported
+for now.
 
 Load balancing
 --------------
