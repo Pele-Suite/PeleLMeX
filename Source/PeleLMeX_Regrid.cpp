@@ -1,5 +1,8 @@
 #include <PeleLMeX.H>
 #include <memory>
+#ifdef AMREX_USE_EB
+#include <AMReX_EB2.H>
+#endif
 
 void
 PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
@@ -59,6 +62,12 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
 
     BL_ASSERT(new_finest <= finest_level + 1);
 
+#ifdef AMREX_USE_EB
+    if (m_removeCoveredGrids != 0) {
+      removeCoveredGrids(lbase, new_finest, new_grids);
+    }
+#endif
+
     bool coarse_ba_changed = false;
     for (int lev = lbase + 1; lev <= new_finest; ++lev) {
       if (lev <= finest_level) // an old level
@@ -73,7 +82,7 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
             amrex::DistributionMapping level_dmap = dmap[lev];
             if (ba_changed) {
               level_grids = new_grids[lev];
-              level_dmap = amrex::DistributionMapping(level_grids);
+              level_dmap = MakeDistributionMap(lev, level_grids);
             }
             const auto old_num_setdm = num_setdm;
             RemakeLevel(lev, time, level_grids, level_dmap);
@@ -98,32 +107,7 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
             remakeLevel = 1;
 
             new_ba = new_grids[lev];
-            new_dmap = amrex::DistributionMapping(new_ba);
-
-            // Get the cost on a LayoutData associated with the new grid
-            amrex::LayoutData<amrex::Real> new_cost(new_ba, new_dmap);
-            computeCosts(lev, new_cost, m_loadBalanceCost);
-
-            // Every rank builds the same map from the gathered costs
-            amrex::Vector<amrex::Real> costsVec(new_ba.size());
-            amrex::ParallelDescriptor::GatherLayoutDataToVector(
-              new_cost, costsVec,
-              amrex::ParallelContext::IOProcessorNumberSub());
-            amrex::ParallelDescriptor::Bcast(
-              costsVec.data(), costsVec.size(),
-              amrex::ParallelContext::IOProcessorNumberSub());
-            amrex::Real efficiency = 0.0;
-            if (m_loadBalanceMethod == LoadBalanceMethod::SFC) {
-              new_dmap = amrex::DistributionMapping::makeSFC(
-                costsVec, new_ba, efficiency);
-            } else if (m_loadBalanceMethod == LoadBalanceMethod::Knapsack) {
-              new_dmap = amrex::DistributionMapping::makeKnapSack(
-                costsVec, efficiency, knapsackMaxBoxes(new_ba.size()));
-            } else if (m_loadBalanceMethod == LoadBalanceMethod::RoundRobin) {
-              new_dmap.RoundRobinProcessorMap(
-                amrex::DistributionMapping::ConvertCostRealToLong(costsVec),
-                amrex::ParallelDescriptor::NProcs());
-            }
+            new_dmap = makeLoadBalancedDMap(lev, new_ba, m_loadBalanceCost);
 
             // Let's see if we can get a better dmap
           } else {
@@ -151,7 +135,8 @@ PeleLM::regrid(const int lbase, const amrex::Real time, const bool initial)
         }
         coarse_ba_changed = ba_changed;
       } else { // a new level, use default DMap strategy
-        amrex::DistributionMapping new_dmap(new_grids[lev]);
+        amrex::DistributionMapping new_dmap =
+          MakeDistributionMap(lev, new_grids[lev]);
         const auto old_num_setdm = num_setdm;
         MakeNewLevelFromCoarse(lev, time, new_grids[lev], new_dmap);
         SetBoxArray(lev, new_grids[lev]);
@@ -559,10 +544,19 @@ void
 PeleLM::computeCosts(
   const int a_lev,
   amrex::LayoutData<amrex::Real>& a_costs,
-  const int a_costMethod)
+  const int a_costMethod,
+  const bool a_ebWeights)
 {
   switch (a_costMethod) {
   case LoadBalanceCost::Ncell: {
+#ifdef AMREX_USE_EB
+    if (a_ebWeights) {
+      computeEBCellCosts(a_lev, a_costs);
+      return;
+    }
+#else
+    amrex::ignore_unused(a_ebWeights);
+#endif
     for (amrex::MFIter mfi(a_costs, false); mfi.isValid(); ++mfi) {
       a_costs[mfi] = static_cast<amrex::Real>(mfi.validbox().numPts());
     }
@@ -624,7 +618,166 @@ PeleLM::computeCosts(
 void
 PeleLM::computeCosts(const int a_lev)
 {
-  computeCosts(a_lev, *m_costs[a_lev], m_loadBalanceCost);
+  computeCosts(a_lev, *m_costs[a_lev], m_loadBalanceCost, true);
+}
+
+#ifdef AMREX_USE_EB
+void
+PeleLM::removeCoveredGrids(
+  const int a_lbase,
+  const int a_newFinest,
+  amrex::Vector<amrex::BoxArray>& a_grids)
+{
+  BL_PROFILE("PeleLMeX::removeCoveredGrids()");
+
+  // Covered buffer around a dropped box: no stencil of a fluid cell reaches
+  // the hole, and the nodes on its edge are all covered nodes.
+  const int nbuf = m_nGrowState;
+
+  // Finest level first: a coarse box stays if the (already filtered) next
+  // finer level needs it.
+  for (int lev = a_newFinest; lev > a_lbase; --lev) {
+    const amrex::BoxArray& ba = a_grids[lev];
+
+    // Region of this level the next finer level needs: proper nesting, and
+    // its ghost cells, interpolated from this level (one more coarse cell
+    // for the interpolation stencil).
+    amrex::BoxArray needed;
+    if (lev < a_newFinest) {
+      const amrex::IntVect rr = refRatio(lev);
+      amrex::IntVect nneed;
+      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        nneed[idim] = (m_nGrowState + rr[idim] - 1) / rr[idim] + 1 + nProper();
+      }
+      needed = amrex::coarsen(a_grids[lev + 1], rr);
+      needed.grow(nneed);
+    }
+
+    // EB flags straight from the index space: the level is not built yet
+    const amrex::DistributionMapping dm(ba);
+    amrex::FabArray<amrex::EBCellFlagFab> flags(ba, dm, 1, nbuf);
+    amrex::EB2::IndexSpace::top().getLevel(geom[lev]).fillEBCellFlag(
+      flags, geom[lev]);
+    // Outside a non-periodic domain there are no cells to protect
+    const amrex::Box gdomain = geom[lev].growPeriodicDomain(nbuf);
+    // The finer level's ghost cells may reach this level across a periodic
+    // boundary: test the box's periodic images against the needed region
+    const std::vector<amrex::IntVect> pshifts =
+      geom[lev].periodicity().shiftIntVect();
+
+    amrex::Vector<int> drop(ba.size(), 0);
+    for (amrex::MFIter mfi(flags, false); mfi.isValid(); ++mfi) {
+      const amrex::Box& vbx = mfi.validbox();
+      const amrex::Box gbx = amrex::grow(vbx, nbuf) & gdomain;
+      bool is_needed = false;
+      if (!needed.empty()) {
+        for (const auto& iv : pshifts) {
+          if (needed.intersects(amrex::shift(vbx, iv))) {
+            is_needed = true;
+            break;
+          }
+        }
+      }
+      drop[mfi.index()] = static_cast<int>(
+        !is_needed && flags[mfi].getType(gbx) == amrex::FabType::covered);
+    }
+    amrex::ParallelDescriptor::ReduceIntMax(
+      drop.data(), static_cast<int>(drop.size()));
+
+    amrex::BoxList kept;
+    for (int i = 0, n = static_cast<int>(ba.size()); i < n; ++i) {
+      if (drop[i] == 0) {
+        kept.push_back(ba[i]);
+      }
+    }
+    const amrex::Long ndropped = ba.size() - kept.size();
+    if (ndropped > 0) {
+      if (m_verbose > 0) {
+        amrex::Print() << " Level " << lev << ": dropped " << ndropped << " of "
+                       << ba.size() << " boxes, fully covered\n";
+      }
+      // A level never loses every box: ErrorEst clears the tags in covered
+      // cells, so the box holding a tagged cell has fluid, and a finer level
+      // needs some of the boxes under it.
+      AMREX_ALWAYS_ASSERT(!kept.isEmpty());
+      a_grids[lev] = amrex::BoxArray(std::move(kept));
+    }
+  }
+}
+
+void
+PeleLM::computeEBCellCosts(
+  const int a_lev, amrex::LayoutData<amrex::Real>& a_costs)
+{
+  BL_PROFILE("PeleLMeX::computeEBCellCosts()");
+
+  // EB flags straight from the index space: no factory needed, so this also
+  // costs BoxArrays whose level does not exist yet.
+  amrex::FabArray<amrex::EBCellFlagFab> flags(
+    a_costs.boxArray(), a_costs.DistributionMap(), 1, 0);
+  amrex::EB2::IndexSpace::top()
+    .getLevel(geom[a_lev])
+    .fillEBCellFlag(flags, geom[a_lev]);
+
+  // The extra cost of cut cells (EB data, redistribution, cut-cell kernel
+  // paths) falls on their whole box, and covered boxes skip most kernels:
+  // so the weight is per cell of a box, by the box's type.
+  for (amrex::MFIter mfi(flags, false); mfi.isValid(); ++mfi) {
+    const amrex::Box& bx = mfi.validbox();
+    const amrex::FabType type = flags[mfi].getType(bx);
+    const int w = (type == amrex::FabType::covered)
+                    ? 0
+                    : ((type == amrex::FabType::regular) ? 2 : 1);
+    a_costs[mfi] =
+      m_loadBalanceEBWeights[w] * static_cast<amrex::Real>(bx.numPts());
+  }
+}
+#endif
+
+amrex::DistributionMapping
+PeleLM::makeLoadBalancedDMap(
+  const int a_lev, const amrex::BoxArray& a_ba, const int a_costMethod)
+{
+  BL_PROFILE("PeleLMeX::makeLoadBalancedDMap()");
+
+  amrex::DistributionMapping dm(a_ba);
+
+  // Cost each box over the default dmap, then gather the costs on every rank
+  // so that all of them build the same balanced dmap.
+  amrex::LayoutData<amrex::Real> cost(a_ba, dm);
+  computeCosts(a_lev, cost, a_costMethod, true);
+  amrex::Vector<amrex::Real> costsVec(a_ba.size());
+  amrex::ParallelDescriptor::GatherLayoutDataToVector(
+    cost, costsVec, amrex::ParallelContext::IOProcessorNumberSub());
+  amrex::ParallelDescriptor::Bcast(
+    costsVec.data(), costsVec.size(),
+    amrex::ParallelContext::IOProcessorNumberSub());
+
+  amrex::Real efficiency = 0.0;
+  if (m_loadBalanceMethod == LoadBalanceMethod::SFC) {
+    dm = amrex::DistributionMapping::makeSFC(costsVec, a_ba, efficiency);
+  } else if (m_loadBalanceMethod == LoadBalanceMethod::Knapsack) {
+    dm = amrex::DistributionMapping::makeKnapSack(
+      costsVec, efficiency, knapsackMaxBoxes(a_ba.size()));
+  } else if (m_loadBalanceMethod == LoadBalanceMethod::RoundRobin) {
+    dm.RoundRobinProcessorMap(
+      amrex::DistributionMapping::ConvertCostRealToLong(costsVec),
+      amrex::ParallelDescriptor::NProcs());
+  }
+  return dm;
+}
+
+amrex::DistributionMapping
+PeleLM::MakeDistributionMap(int lev, amrex::BoxArray const& ba)
+{
+#ifdef AMREX_USE_EB
+  // Before the level holds data the cell count is the only cost available;
+  // with EB it is weighted by cell type.
+  if (m_doLoadBalance != 0) {
+    return makeLoadBalancedDMap(lev, ba, LoadBalanceCost::Ncell);
+  }
+#endif
+  return amrex::AmrCore::MakeDistributionMap(lev, ba);
 }
 
 void
@@ -669,7 +822,7 @@ PeleLM::regridFromGridFile(
         amrex::DistributionMapping level_dmap = dmap[lev];
         if (ba_changed) {
           level_grids = new_grids[lev];
-          level_dmap = amrex::DistributionMapping(level_grids);
+          level_dmap = MakeDistributionMap(lev, level_grids);
         }
         const auto old_num_setdm = num_setdm;
         RemakeLevel(lev, time, level_grids, level_dmap);
@@ -679,9 +832,9 @@ PeleLM::regridFromGridFile(
         }
       }
       coarse_ba_changed = ba_changed;
-      ;
     } else { // a new level
-      amrex::DistributionMapping new_dmap(new_grids[lev]);
+      amrex::DistributionMapping new_dmap =
+        MakeDistributionMap(lev, new_grids[lev]);
       const auto old_num_setdm = num_setdm;
       MakeNewLevelFromCoarse(lev, time, new_grids[lev], new_dmap);
       SetBoxArray(lev, new_grids[lev]);

@@ -86,11 +86,33 @@ Load balancing
     peleLM.chem_load_balancing_method = knapsack    # [OPT, DEF="knapsack"] Chemistry dmap load balancing method
     peleLM.chem_load_balancing_cost_estimate = chemfunctcall_sum # [OPT, DEF="chemfunctcall_sum"] Chemistry dmap balancing cost
     peleLM.load_balancing_efficiency_threshold = 1.05  # What constitute a better dmap ?
+    peleLM.load_balancing_eb_weights = 0.45 1.3 1.0  # [OPT, DEF="0.45 1.3 1.0"] EB only: flow ncell cost per cell of a covered, cut and regular box
+    peleLM.remove_covered_grids = 1          # [OPT, DEF=1] EB only: drop fully covered boxes from the grids of levels above 0
 
 The balancing method can be one of `sfc`, `roundrobin` or `knapsack`, while the cost estimate can be one of
 `ncell`, `chemfunctcall_avg`, `chemfunctcall_max`, `chemfunctcall_sum`, `userdefined_avg` or `userdefined_sum`. When
 using either of the last to option, the user must provide a definition for the `derUserDefined`. If multiple components
 are defined in the `derUserDefined` function, the first one is used for load balancing.
+
+With EB, the flow's `ncell` cost counts each box's cells with a weight set by the box's type, using
+`peleLM.load_balancing_eb_weights` (fully covered boxes, boxes with cut cells and regular boxes, in that order); the
+chemistry's `ncell` cost stays a plain cell count. With load balancing on, this weighted count also distributes
+the initial grids and every level created or re-gridded, where no other cost is available yet. The weight goes by
+box rather than by cut cell because the extra work of cut cells falls on their whole box, and fully covered boxes
+skip most kernels. The defaults come from per-rank timings of a non-reacting 3D flow past a cylinder and a step on
+16 CPU cores, with 8 and 16 cell boxes, which they fit equally well. They are worth re-tuning for
+a different machine, box size or chemistry load. Unless `peleLM.max_grid_size_chem` is set, the finest level's
+chemistry runs on the flow's distribution map, so it follows these weights too, although a cut cell costs the
+chemistry no more than a regular one. In reacting runs where chemistry dominates, set `peleLM.max_grid_size_chem`
+(the finest level's chemistry is then balanced on its own) or use weights closer to `1 1 1`.
+
+With `peleLM.remove_covered_grids = 1` (the default), every regrid drops from the new grids of levels 1 and above
+the boxes that are EB-covered with a buffer of covered cells around them (as wide as the state ghost cells), unless a
+finer level needs them, including across a periodic boundary. These boxes hold no fluid and the memory they took is
+freed; the fluid results change only at round-off, as the linear solvers sum over fewer boxes. The
+initial grids keep their covered boxes until the first regrid: trimming them at start-up would hold both the full and
+the trimmed level at once, raising the memory peak. Grids read from `amr.regrid_file` are used as given, and level 0
+always covers the whole domain.
 
 Time stepping parameters
 ------------------------
