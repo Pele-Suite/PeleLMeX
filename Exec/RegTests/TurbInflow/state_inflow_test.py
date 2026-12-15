@@ -49,7 +49,7 @@ def temp(X, Y, Z):
 
 
 def y_o2(X, Y, Z):
-    return 0.233 + 0.1 * np.sin(X + Y) + 0.0 * Z
+    return 0.233 + 0.1 * np.sin(X + Y)
 
 
 FIELDS = {
@@ -96,10 +96,15 @@ def make(src, dst, nonperiodic_x):
     print(f"wrote {dst}: {len(FIELDS)} scalar fields x {nz} planes")
 
 
-def check(prefix, mapping, beta, tol):
+def ghost_planes(prefix):
     planes = sorted(glob.glob(prefix + "*"))
     if not planes:
         sys.exit("no ghost planes matching " + prefix + "*")
+    return planes
+
+
+def check(prefix, mapping, beta, tol):
+    planes = ghost_planes(prefix)
     worst = {}
     for d in planes:
         hdr, a = load_plane(d)
@@ -131,11 +136,8 @@ def check(prefix, mapping, beta, tol):
 
 
 def unset(prefix, t_bc):
-    planes = sorted(glob.glob(prefix + "*"))
-    if not planes:
-        sys.exit("no ghost planes matching " + prefix + "*")
     err = 0.0
-    for d in planes:
+    for d in ghost_planes(prefix):
         hdr, a = load_plane(d)
         err = max(err, np.abs(a[hdr["names"].index("temp")] - t_bc).max())
     ok = err <= 1.0e-10 * t_bc

@@ -6,6 +6,7 @@
 #include <pelelmex_prob.H>
 #include <PMFData.H>
 #include <turbinflow.H>
+#include <UnitConversions.H>
 #include <AMReX_GpuAsyncArray.H>
 #include <AMReX_PhysBCFunct.H>
 #include <AMReX_Geometry.H>
@@ -139,18 +140,20 @@ applyStateInflow(
   }
 
   // EOS in CGS, state in MKS
+  namespace m2c = pele::physics::utilities::mks2cgs;
+  namespace c2m = pele::physics::utilities::cgs2mks;
   auto eos = pele::physics::PhysicsType::eos();
   amrex::Real rho_cgs = 0.0;
   amrex::Real h_cgs = 0.0;
-  amrex::Real P_cgs = a_sid.p_amb * amrex::Real(10.0);
+  amrex::Real P_cgs = m2c::P(a_sid.p_amb);
   eos.PYT2R(P_cgs, Y, T, rho_cgs);
   eos.TY2H(T, Y, h_cgs);
-  const amrex::Real rho = rho_cgs * amrex::Real(1.0e3);
+  const amrex::Real rho = c2m::Rho(rho_cgs);
   s_ext[DENSITY] = rho;
   for (int n = 0; n < NUM_SPECIES; ++n) {
     s_ext[FIRSTSPEC + n] = rho * Y[n];
   }
-  s_ext[RHOH] = rho * h_cgs * amrex::Real(1.0e-4);
+  s_ext[RHOH] = rho * c2m::H(h_cgs);
   s_ext[TEMP] = T;
 #else
   amrex::ignore_unused(a_sid, iv, geom, x, idir, sgn, s_ext);

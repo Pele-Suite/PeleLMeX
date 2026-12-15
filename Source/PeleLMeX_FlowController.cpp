@@ -48,7 +48,8 @@ PeleLM::initActiveControl()
   // The fuel-based control takes the inflow fuel density from bcnormal, which
   // state inflow overrides on its face
   if (
-    (m_ctrl_active != 0) && (m_ctrl_useTemp == 0) && (m_do_state_inflow != 0) &&
+    (m_ctrl_active != 0) && (m_ctrl_useTemp == 0) &&
+    (m_turbinflow_state != 0) &&
     (m_state_inflow_h.face[stateInflowFace(m_ctrl_flameDir, false)].active !=
      0)) {
     amrex::Error(

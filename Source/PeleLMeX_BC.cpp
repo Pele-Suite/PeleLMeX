@@ -1344,10 +1344,7 @@ PeleLM::initStateInflow()
       "peleLM.turbinflow_state = 1, but no turbinflow file has scalar fields");
   }
 
-  amrex::Vector<std::string> spec_names;
-  pele::physics::eos::speciesNames<pele::physics::PhysicsType::eos_type>(
-    spec_names);
-
+  bool any_active = false;
   for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
     for (int high = 0; high < 2; ++high) {
       const auto side =
@@ -1358,12 +1355,9 @@ PeleLM::initStateInflow()
       }
       StateInflowFace& face =
         m_state_inflow_h.face[stateInflowFace(dir, high != 0)];
-      face = StateInflowFace{};
       pele::physics::turbinflow::TurbInflow::transverseDirs(
         dir, face.tdir1, face.tdir2);
-      for (int& sk : face.spec_s) {
-        sk = -1;
-      }
+      face.spec_s.fill(-1);
       amrex::Vector<std::string> ignored;
       for (int s = 0; s < static_cast<int>(names.size()); ++s) {
         const std::string& name = names[s];
@@ -1371,19 +1365,12 @@ PeleLM::initStateInflow()
           face.temp_s = s;
           continue;
         }
-        bool found = false;
-        if (name.size() > 3 && name.starts_with("Y(") && name.back() == ')') {
-          const std::string sp = name.substr(2, name.size() - 3);
-          for (int k = 0; k < NUM_SPECIES; ++k) {
-            if (spec_names[k] == sp) {
-              face.spec_s[k] = s;
-              face.nspec_s += 1;
-              found = true;
-              break;
-            }
-          }
-        }
-        if (!found) {
+        // Y(<species>): the state's rho.Y(<species>) component
+        const std::string rhoY = "rho." + name;
+        if (name.starts_with("Y(") && isStateVariable(rhoY)) {
+          face.spec_s[stateVariableIndex(rhoY) - FIRSTSPEC] = s;
+          face.nspec_s += 1;
+        } else {
           ignored.push_back(name);
         }
       }
@@ -1401,7 +1388,7 @@ PeleLM::initStateInflow()
         continue;
       }
       face.active = 1;
-      m_do_state_inflow = 1;
+      any_active = true;
       if (m_verbose != 0) {
         amrex::Print() << " State inflow on face " << where << ": "
                        << ((face.temp_s >= 0) ? "temp, " : "") << face.nspec_s
@@ -1410,7 +1397,7 @@ PeleLM::initStateInflow()
       }
     }
   }
-  if (m_do_state_inflow == 0) {
+  if (!any_active) {
     amrex::Abort(
       "peleLM.turbinflow_state = 1, but no turbinflow file has a temp or "
       "Y(<species>) field");
@@ -1440,7 +1427,7 @@ StateInflowData
 PeleLM::stateInflowData(const amrex::Real a_time)
 {
   StateInflowData sid;
-  if (m_do_state_inflow == 0) {
+  if (m_turbinflow_state == 0) {
     return sid;
   }
   // The samplers are taken during the fill, at its time
