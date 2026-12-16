@@ -34,7 +34,8 @@ PeleLM::advanceChemistry(
 // cvode.abort_on_failure = 0); with a_check_negY, a cell with a mass fraction
 // below -peleLM.step_reject_negY after the integration counts as failed too
 // (not with the manifold EOS, whose variables are not mass fractions).  Cells
-// covered by a finer level are skipped: the chemistry does not update them.
+// covered by a finer level and fully EB-covered boxes are skipped: the
+// chemistry does not update them (nor does floorSpecies, in the latter).
 // Reports the worst failed cell of each rank; returns the same on all ranks.
 bool
 PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
@@ -50,6 +51,8 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
   const amrex::Real negY = a_check_negY ? m_step_reject_negY : 0.0;
 #endif
   const bool masked = (lev != finest_level);
+  const auto is_covered =
+    coveredBoxes(ldataR_p->functC, amrex::IntVect(0), &ldataNew_p->state);
 
   auto const& fca = ldataR_p->functC.const_arrays();
   auto const& sa = ldataNew_p->state.const_arrays();
@@ -60,7 +63,7 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
     ldataR_p->functC, amrex::IntVect(0),
     [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
       -> amrex::GpuTuple<amrex::Long> {
-      if (masked && ma[box_no](i, j, k) == 0) {
+      if (is_covered[box_no] != 0 || (masked && ma[box_no](i, j, k) == 0)) {
         return {0};
       }
       bool bad = fca[box_no](i, j, k) < 0.0;
@@ -88,6 +91,9 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
     amrex::Real w_T = 0.0;
     amrex::IntVect w_iv;
     for (amrex::MFIter mfi(ldataR_p->functC); mfi.isValid(); ++mfi) {
+      if (isCoveredBox(ldataNew_p->state, mfi)) {
+        continue;
+      }
       const amrex::Box& bx = mfi.validbox();
       amrex::FArrayBox fc_h(bx, 1, amrex::The_Pinned_Arena());
       fc_h.copy<amrex::RunOn::Device>(ldataR_p->functC[mfi], bx);
