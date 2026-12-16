@@ -27,6 +27,7 @@ PeleLM::MakeNewLevelFromScratch(
   const amrex::BoxArray& ba,
   const amrex::DistributionMapping& dm)
 {
+  clearCoveredBoxesCache();
   BL_PROFILE("PeleLMeX::MakeNewLevelFromScratch()");
 
   if (m_verbose > 0) {

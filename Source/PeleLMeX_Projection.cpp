@@ -357,9 +357,15 @@ PeleLM::velocityProjection(
       if (!m_mesh_mapping) {
         auto const& rhoHalf_ma = rhoHalf[lev]->const_arrays();
         auto const& sigma_ma = sigma[lev]->arrays();
+        const auto is_covered = coveredBoxes(*rhoHalf[lev], amrex::IntVect(0));
         amrex::ParallelFor(
-          *rhoHalf[lev], [rhoHalf_ma, sigma_ma, dt = a_dt] AMREX_GPU_DEVICE(
-                           int box_no, int i, int j, int k) noexcept {
+          *rhoHalf[lev],
+          [is_covered, rhoHalf_ma, sigma_ma, dt = a_dt] AMREX_GPU_DEVICE(
+            int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              sigma_ma[box_no](i, j, k) = 0.0;
+              return;
+            }
             sigma_ma[box_no](i, j, k) = dt / rhoHalf_ma[box_no](i, j, k);
           });
       } else {
@@ -427,10 +433,15 @@ PeleLM::velocityProjection(
                                  fac_ma[box_no](i, j, k, n);
             });
         } else {
+          const auto is_covered =
+            coveredBoxes(ldataNew_p->state, amrex::IntVect(0));
           amrex::ParallelFor(
             ldataNew_p->state, amrex::IntVect(0), AMREX_SPACEDIM,
-            [state_new_ma, gp_old_ma, rho_ma, dt = a_dt] AMREX_GPU_DEVICE(
+            [is_covered, state_new_ma, gp_old_ma, rho_ma, dt = a_dt] AMREX_GPU_DEVICE(
               int box_no, int i, int j, int k, int n) noexcept {
+              if (is_covered[box_no] != 0) {
+                return;
+              }
               amrex::Array4<amrex::Real> vel(state_new_ma[box_no], VELX);
               const amrex::Real soverrho = dt / rho_ma[box_no](i, j, k);
               vel(i, j, k, n) += gp_old_ma[box_no](i, j, k, n) * soverrho;
@@ -455,10 +466,15 @@ PeleLM::velocityProjection(
                                  fac_ma[box_no](i, j, k, n);
             });
         } else {
+          const auto is_covered =
+            coveredBoxes(ldataNew_p->state, amrex::IntVect(0));
           amrex::ParallelFor(
             ldataNew_p->state, amrex::IntVect(0), AMREX_SPACEDIM,
-            [state_new_ma, gp_old_ma, soverrho] AMREX_GPU_DEVICE(
+            [is_covered, state_new_ma, gp_old_ma, soverrho] AMREX_GPU_DEVICE(
               int box_no, int i, int j, int k, int n) noexcept {
+              if (is_covered[box_no] != 0) {
+                return;
+              }
               amrex::Array4<amrex::Real> vel(state_new_ma[box_no], VELX);
               vel(i, j, k, n) += gp_old_ma[box_no](i, j, k, n) * soverrho;
             });
@@ -547,10 +563,16 @@ PeleLM::velocityProjection(
         auto const& divu_n_ma = ldataNew_p->divu.const_arrays();
         auto const& rhs_ma = rhs_cc[lev].arrays();
 
+        const auto is_covered =
+          coveredBoxes(rhs_cc[lev], rhs_cc[lev].nGrowVect());
         amrex::ParallelFor(
           rhs_cc[lev], rhs_cc[lev].nGrowVect(),
-          [divu_o_ma, divu_n_ma,
+          [is_covered, divu_o_ma, divu_n_ma,
            rhs_ma] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              rhs_ma[box_no](i, j, k) = 0.0;
+              return;
+            }
             rhs_ma[box_no](i, j, k) =
               -(divu_n_ma[box_no](i, j, k) - divu_o_ma[box_no](i, j, k));
           });

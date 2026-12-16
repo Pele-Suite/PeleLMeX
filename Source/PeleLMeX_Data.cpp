@@ -196,6 +196,22 @@ PeleLM::AdvanceDiffData::AdvanceDiffData(
       }
     }
   }
+
+  // Kernels skip fully EB-covered boxes: zero them here
+  for (auto* v :
+       {&Dn, &Dnp1, &Dhat, &Dwbar, &DT, &Dn_aux, &Dnp1_aux, &Dhat_aux,
+        &extSrc_n, &extSrc_np1}) {
+    for (auto& mf : *v) {
+      setCoveredBoxes(mf, 0.0);
+    }
+  }
+  for (auto* v : {&wbar_fluxes, &soret_fluxes}) {
+    for (auto& lev_fluxes : *v) {
+      for (auto& mf : lev_fluxes) {
+        setCoveredBoxes(mf, 0.0);
+      }
+    }
+  }
 }
 
 PeleLM::AdvanceAdvData::AdvanceAdvData(
@@ -261,6 +277,18 @@ PeleLM::AdvanceAdvData::AdvanceAdvData(
         ba[lev], dm[lev], a_nAux, 0, amrex::MFInfo(), *factory[lev]);
       Forcing_aux.emplace_back(
         ba[lev], dm[lev], a_nAux, nGrowAdv, amrex::MFInfo(), *factory[lev]);
+    }
+  }
+
+  // Kernels skip fully EB-covered boxes: zero them here
+  for (auto* v : {&AofS, &chi, &Forcing, &mac_divu, &AofS_aux, &Forcing_aux}) {
+    for (auto& mf : *v) {
+      setCoveredBoxes(mf, 0.0);
+    }
+  }
+  for (auto& lev_umac : umac) {
+    for (auto& mf : lev_umac) {
+      setCoveredBoxes(mf, 0.0);
     }
   }
 }

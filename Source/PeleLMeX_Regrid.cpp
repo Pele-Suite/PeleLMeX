@@ -180,6 +180,7 @@ PeleLM::MakeNewLevelFromCoarse(
   const amrex::BoxArray& ba,
   const amrex::DistributionMapping& dm)
 {
+  clearCoveredBoxesCache();
   BL_PROFILE("PeleLMeX::MakeNewLevelFromCoarse()");
 
   if (m_verbose > 0) {
@@ -306,6 +307,7 @@ PeleLM::RemakeLevel(
   const amrex::BoxArray& ba,
   const amrex::DistributionMapping& dm)
 {
+  clearCoveredBoxesCache();
   BL_PROFILE("PeleLMeX::RemakeLevel()");
 
   if (m_verbose > 0) {
@@ -428,6 +430,7 @@ PeleLM::RemakeLevel(
 void
 PeleLM::ClearLevel(const int lev)
 {
+  clearCoveredBoxesCache();
   BL_PROFILE("PeleLMeX::ClearLevel()");
 
   m_leveldata_old[lev].reset();

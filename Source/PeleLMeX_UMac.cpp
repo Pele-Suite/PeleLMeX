@@ -193,10 +193,15 @@ PeleLM::addChiIncrement(
         auto const& chiInc_ma = chiIncr[lev].const_arrays();
         auto const& chi_ma = advData->chi[lev].arrays();
         auto const& mac_divu_ma = advData->mac_divu[lev].arrays();
+        const auto is_covered =
+          coveredBoxes(advData->chi[lev], advData->chi[lev].nGrowVect());
         amrex::ParallelFor(
           advData->chi[lev], advData->chi[lev].nGrowVect(),
-          [chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
+          [is_covered, chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
             int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             chi_ma[box_no](i, j, k) =
               chiInc_ma[box_no](i, j, k) + mac_divu_ma[box_no](i, j, k);
             mac_divu_ma[box_no](i, j, k) = chi_ma[box_no](i, j, k);
@@ -209,10 +214,15 @@ PeleLM::addChiIncrement(
         auto const& chiInc_ma = chiIncr[lev].const_arrays();
         auto const& chi_ma = advData->chi[lev].arrays();
         auto const& mac_divu_ma = advData->mac_divu[lev].arrays();
+        const auto is_covered =
+          coveredBoxes(advData->chi[lev], advData->chi[lev].nGrowVect());
         amrex::ParallelFor(
           advData->chi[lev], advData->chi[lev].nGrowVect(),
-          [chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
+          [is_covered, chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
             int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             chi_ma[box_no](i, j, k) = chiInc_ma[box_no](i, j, k);
             mac_divu_ma[box_no](i, j, k) = chi_ma[box_no](i, j, k);
           });
@@ -224,10 +234,15 @@ PeleLM::addChiIncrement(
         auto const& chiInc_ma = chiIncr[lev].const_arrays();
         auto const& chi_ma = advData->chi[lev].arrays();
         auto const& mac_divu_ma = advData->mac_divu[lev].arrays();
+        const auto is_covered =
+          coveredBoxes(advData->chi[lev], advData->chi[lev].nGrowVect());
         amrex::ParallelFor(
           advData->chi[lev], advData->chi[lev].nGrowVect(),
-          [chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
+          [is_covered, chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
             int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             chi_ma[box_no](i, j, k) = chiInc_ma[box_no](i, j, k);
             mac_divu_ma[box_no](i, j, k) += chi_ma[box_no](i, j, k);
           });
@@ -242,10 +257,15 @@ PeleLM::addChiIncrement(
         auto const& chiInc_ma = chiIncr[lev].const_arrays();
         auto const& chi_ma = advData->chi[lev].arrays();
         auto const& mac_divu_ma = advData->mac_divu[lev].arrays();
+        const auto is_covered =
+          coveredBoxes(advData->chi[lev], advData->chi[lev].nGrowVect());
         amrex::ParallelFor(
           advData->chi[lev], advData->chi[lev].nGrowVect(),
-          [chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
+          [is_covered, chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
             int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             chi_ma[box_no](i, j, k) += chiInc_ma[box_no](i, j, k);
             mac_divu_ma[box_no](i, j, k) = chi_ma[box_no](i, j, k);
           });
@@ -255,10 +275,15 @@ PeleLM::addChiIncrement(
         auto const& chiInc_ma = chiIncr[lev].const_arrays();
         auto const& chi_ma = advData->chi[lev].arrays();
         auto const& mac_divu_ma = advData->mac_divu[lev].arrays();
+        const auto is_covered =
+          coveredBoxes(advData->chi[lev], advData->chi[lev].nGrowVect());
         amrex::ParallelFor(
           advData->chi[lev], advData->chi[lev].nGrowVect(),
-          [chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
+          [is_covered, chi_ma, chiInc_ma, mac_divu_ma] AMREX_GPU_DEVICE(
             int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             chi_ma[box_no](i, j, k) += chiInc_ma[box_no](i, j, k);
             mac_divu_ma[box_no](i, j, k) += chi_ma[box_no](i, j, k);
           });

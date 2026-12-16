@@ -281,11 +281,15 @@ PeleLM::updateVelocity(const std::unique_ptr<AdvanceAdvData>& advData)
     auto const& adv_aofs_ma = advData->AofS[lev].const_arrays();
     auto const& force_ma = velForces[lev].const_arrays();
     auto const& state_new_ma = ldataNew_p->state.arrays();
+    const auto is_covered = coveredBoxes(ldataOld_p->state, amrex::IntVect(0));
     amrex::ParallelFor(
       ldataOld_p->state, amrex::IntVect(0), AMREX_SPACEDIM,
-      [state_old_ma, adv_aofs_ma, force_ma, state_new_ma,
+      [is_covered, state_old_ma, adv_aofs_ma, force_ma, state_new_ma,
        dt_loc =
          m_dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real> vel_new(state_new_ma[box_no], VELX);
         amrex::Array4<amrex::Real const> vel_old(state_old_ma[box_no], VELX);
         amrex::Array4<amrex::Real const> adv_aofs(adv_aofs_ma[box_no], VELX);
@@ -325,13 +329,20 @@ PeleLM::getScalarAdvForce(
     auto const& adv_aux_ma =
       (m_nAux > 0) ? advData->Forcing_aux[lev].arrays() : adv_ma;
 
+    // Fully EB-covered boxes: the forcing stays as zeroed at construction
+    const auto is_covered =
+      coveredBoxes(advData->Forcing[lev], amrex::IntVect(0));
+
     amrex::ParallelFor(
       advData->Forcing[lev],
       [state_ma, dn_ma, dn_aux_ma, r_ma, ext_ma, adv_ma, adv_aux_ma,
-       aux_diffuse_d, leosparm, nAux = m_nAux, dp0dt = m_dp0dt,
+       aux_diffuse_d, leosparm, is_covered, nAux = m_nAux, dp0dt = m_dp0dt,
        is_closed_ch = m_closed_chamber,
        do_react =
          m_do_react] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<const amrex::Real> rho(state_ma[box_no], DENSITY);
         amrex::Array4<const amrex::Real> rhoY(state_ma[box_no], FIRSTSPEC);
         amrex::Array4<const amrex::Real> T(state_ma[box_no], TEMP);
@@ -999,9 +1010,13 @@ PeleLM::computeScalarAdvTerms(const std::unique_ptr<AdvanceAdvData>& advData)
   // Sum over the species AofS to get the density advection term
   for (int lev = 0; lev <= finest_level; ++lev) {
     auto const& aofsma = advData->AofS[lev].arrays();
+    const auto is_covered = coveredBoxes(advData->AofS[lev], amrex::IntVect(0));
     amrex::ParallelFor(
-      advData->AofS[lev],
-      [aofsma] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+      advData->AofS[lev], [is_covered, aofsma] AMREX_GPU_DEVICE(
+                            int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         pele::physics::PhysicsType::eos_type::RY2R(
           aofsma[box_no].cellData(i, j, k), aofsma[box_no](i, j, k, DENSITY),
           FIRSTSPEC);
@@ -1021,9 +1036,14 @@ PeleLM::updateDensity(const std::unique_ptr<AdvanceAdvData>& advData)
     auto const& extma = m_extSource[lev]->const_arrays();
     const auto dt = m_dt;
 
+    const auto is_covered = coveredBoxes(advData->AofS[lev], amrex::IntVect(0));
     amrex::ParallelFor(
-      advData->AofS[lev], [sma_o, sma_n, aofsma, extma, dt] AMREX_GPU_DEVICE(
-                            int box_no, int i, int j, int k) noexcept {
+      advData->AofS[lev],
+      [is_covered, sma_o, sma_n, aofsma, extma,
+       dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         sma_n[box_no](i, j, k, DENSITY) =
           sma_o[box_no](i, j, k, DENSITY) +
           dt * (aofsma[box_no](i, j, k, DENSITY) +
@@ -1231,11 +1251,15 @@ PeleLM::updateScalarComp(
     auto const& ext_ma = m_extSource[lev]->const_arrays();
     auto const& state_new_ma = ldataNew_p->state.arrays();
 
+    const auto is_covered = coveredBoxes(ldataOld_p->state, amrex::IntVect(0));
     amrex::ParallelFor(
       ldataOld_p->state, amrex::IntVect(0), ncomp,
-      [state_old_ma, adv_aofs_ma, ext_ma, state_new_ma, state_comp,
+      [is_covered, state_old_ma, adv_aofs_ma, ext_ma, state_new_ma, state_comp,
        dt =
          m_dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real> state_new_arr(
           state_new_ma[box_no], state_comp);
         amrex::Array4<amrex::Real const> state_old_arr(

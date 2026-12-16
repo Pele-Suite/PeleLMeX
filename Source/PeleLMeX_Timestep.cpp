@@ -301,12 +301,16 @@ PeleLM::checkDt(const TimeStamp a_time, const amrex::Real a_dt)
     auto const& state_ma = ldata_p->state.const_arrays();
     auto const& divu_ma = ldata_p->divu.const_arrays();
 
+    const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
     amrex::ParallelFor(
       ldata_p->state,
-      [state_ma, divu_ma, dxinv, mmap, gd, a_dt,
+      [is_covered, state_ma, divu_ma, dxinv, mmap, gd, a_dt,
        divu_checkFlag = m_divu_checkFlag, dtfac = m_divu_dtFactor,
        rhoMin =
          m_divu_rhoMin] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real const> rho(state_ma[box_no], DENSITY);
         amrex::Array4<amrex::Real const> vel(state_ma[box_no], VELX);
         amrex::Array4<amrex::Real const> divu = divu_ma[box_no];

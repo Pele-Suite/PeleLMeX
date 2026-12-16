@@ -180,10 +180,16 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -587,10 +593,15 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->arrays();
       auto const& phi_ma = phi[lev].const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], amrex::IntVect(0));
       amrex::ParallelFor(
         phi[lev], amrex::IntVect(0), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           a_phi_ma[box_no](i, j, k, phi_comp + n) =
             phi_ma[box_no](i, j, k, n) * a_rho_ma[box_no](i, j, k);
         });
@@ -672,10 +683,16 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -963,10 +980,15 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->arrays();
       auto const& phi_ma = phi[lev].const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], amrex::IntVect(0));
       amrex::ParallelFor(
         phi[lev], amrex::IntVect(0), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           a_phi_ma[box_no](i, j, k, phi_comp + n) =
             phi_ma[box_no](i, j, k, n) * a_rho_ma[box_no](i, j, k);
         });
@@ -1226,10 +1248,16 @@ DiffusionOp::computeDiffFluxes(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -1393,10 +1421,16 @@ DiffusionOp::computeDiffFluxes(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -1915,10 +1949,15 @@ DiffusionTensorOp::compute_divtau(
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto const& divtau_ma = a_divtau[lev]->arrays();
       auto const& rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(*a_divtau[lev], amrex::IntVect(0));
       amrex::ParallelFor(
         *a_divtau[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [divtau_ma, rho_ma] AMREX_GPU_DEVICE(
+        [is_covered, divtau_ma, rho_ma] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           divtau_ma[box_no](i, j, k, n) /= rho_ma[box_no](i, j, k);
         });
     }
@@ -1968,9 +2007,14 @@ DiffusionTensorOp::diffuse_velocity(
       if (have_extSource) {
         auto const& acoef = a_coeff_scaled[lev].arrays();
         auto const& ext = a_extSource[lev]->const_arrays();
+        const auto is_covered =
+          m_pelelm->coveredBoxes(a_coeff_scaled[lev], amrex::IntVect(0));
         amrex::ParallelFor(
           a_coeff_scaled[lev],
           [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             acoef[box_no](i, j, k) +=
               a_dt *
               amrex::max(ext[box_no](i, j, k, DENSITY), amrex::Real(0.0));
@@ -2048,18 +2092,30 @@ DiffusionTensorOp::diffuse_velocity(
     auto const& vel_ma = a_vel[lev]->const_arrays();
     if (m_pelelm->m_incompressible == 0) {
       auto const& rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(rhs[lev], amrex::IntVect(0), a_vel[lev]);
       amrex::ParallelFor(
         rhs[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [rhs_ma, vel_ma, rho_ma] AMREX_GPU_DEVICE(
+        [is_covered, rhs_ma, vel_ma, rho_ma] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            rhs_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           rhs_ma[box_no](i, j, k, n) =
             rho_ma[box_no](i, j, k) * vel_ma[box_no](i, j, k, n);
         });
     } else {
+      const auto is_covered =
+        m_pelelm->coveredBoxes(rhs[lev], amrex::IntVect(0), a_vel[lev]);
       amrex::ParallelFor(
         rhs[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [rhs_ma, vel_ma, rho = m_pelelm->m_rho] AMREX_GPU_DEVICE(
+        [is_covered, rhs_ma, vel_ma, rho = m_pelelm->m_rho] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            rhs_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           rhs_ma[box_no](i, j, k, n) = rho * vel_ma[box_no](i, j, k, n);
         });
     }
