@@ -159,8 +159,8 @@ public:
 
   /**
    * \brief Distribution map for a new BoxArray on a given level. With EB and
-   * load balancing on, boxes are weighted by their covered, cut and regular
-   * cell counts; otherwise the AmrCore default.
+   * load balancing on, balanced on the cell count weighted by box type;
+   * otherwise the AmrCore default.
    */
   [[nodiscard]] amrex::DistributionMapping
   MakeDistributionMap(int lev, amrex::BoxArray const& ba) override;
@@ -450,13 +450,13 @@ public:
    * \param a_costs LayoutData holding the cost for each box
    * \param a_costMethod cost method
    * \param a_ebWeights with EB, weight the ncell cost by box type
-   * (m_loadBalanceEBWeights): for the flow, not the chemistry
+   * (m_loadBalanceEBWeights): true for the flow, false for the chemistry
    */
   void computeCosts(
     const int a_lev,
     amrex::LayoutData<amrex::Real>& a_costs,
     int a_costMethod,
-    bool a_ebWeights = false);
+    bool a_ebWeights);
 
   /**
    * \brief A load-balanced DistributionMapping of the boxes of \p a_costs,
@@ -483,6 +483,17 @@ public:
     int a_verbose);
 
   /**
+   * \brief The DistributionMapping \p a_method makes of the boxes of \p
+   * a_costs, on every rank, and on the IO rank the efficiencies (mean cost
+   * per rank over the largest) of the current and the new map
+   */
+  amrex::DistributionMapping makeBalancedDMap(
+    const amrex::LayoutData<amrex::Real>& a_costs,
+    int a_method,
+    amrex::Real& a_currentEff,
+    amrex::Real& a_newEff);
+
+  /**
    * \brief Most boxes one rank takes in a knapsack balance of \p a_nboxes
    *        boxes: m_loadBalanceKSfactor times the mean, rounded, and at least
    *        the mean
@@ -501,13 +512,14 @@ public:
 
 #ifdef AMREX_USE_EB
   /**
-   * \brief Per-box cell count weighted by the box's EB type
-   * (m_loadBalanceEBWeights: covered, cut, regular box)
-   * \param a_lev target level
-   * \param a_costs LayoutData holding the cost for each box
+   * \brief EB cell flags of level \p a_lev on any BoxArray, straight from the
+   * EB index space: the level need not exist yet
    */
-  void
-  computeEBCellCosts(const int a_lev, amrex::LayoutData<amrex::Real>& a_costs);
+  [[nodiscard]] amrex::FabArray<amrex::EBCellFlagFab> makeEBCellFlags(
+    int a_lev,
+    const amrex::BoxArray& a_ba,
+    const amrex::DistributionMapping& a_dm,
+    int a_ng) const;
 
   /**
    * \brief Drop the fully EB-covered boxes of the new grids of levels
@@ -2691,12 +2703,13 @@ public:
   int m_loadBalanceMethodChem{LoadBalanceMethod::Knapsack};
   amrex::Real m_loadBalanceKSfactor{1.2};
   amrex::Real m_loadBalanceEffRatioThreshold{1.1};
+
+#ifdef AMREX_USE_EB
   // EB ncell cost per cell of a covered, cut and regular box
   amrex::Array<amrex::Real, 3> m_loadBalanceEBWeights{0.45, 1.3, 1.0};
   // Drop fully covered boxes from the grids of levels > 0
   int m_removeCoveredGrids = 1;
 
-#ifdef AMREX_USE_EB
   // Covered-box flags cached by coveredBoxes(). Each entry keeps copies of
   // its BoxArray and DistributionMapping: their references stay alive, so a
   // match on their key can never be a recycled address.

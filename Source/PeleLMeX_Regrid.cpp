@@ -486,46 +486,17 @@ PeleLM::balancedDistributionMap(
     return false;
   }
 
-  // Efficiency: mean cost per rank over the largest. Both are set on the IO
-  // rank only, which builds the map and broadcasts it.
-  const int root = amrex::ParallelDescriptor::IOProcessorNumber();
-  const bool isRoot = amrex::ParallelDescriptor::MyProc() == root;
   amrex::Real currentEfficiency = 0.0;
   amrex::Real testEfficiency = 0.0;
-
-  if (a_method == LoadBalanceMethod::SFC) {
-    a_dmap = amrex::DistributionMapping::makeSFC(
-      a_costs, currentEfficiency, testEfficiency, true, root);
-  } else if (a_method == LoadBalanceMethod::Knapsack) {
-    a_dmap = amrex::DistributionMapping::makeKnapSack(
-      a_costs, currentEfficiency, testEfficiency,
-      knapsackMaxBoxes(a_costs.size()), true, root);
-  } else if (a_method == LoadBalanceMethod::RoundRobin) {
-    // As makeSFC and makeKnapSack do: built on the root, unsorted (sorting
-    // takes a collective), then broadcast
-    amrex::Vector<amrex::Real> rcost(a_costs.size());
-    amrex::ParallelDescriptor::GatherLayoutDataToVector(a_costs, rcost, root);
-    amrex::Vector<int> pmap(a_costs.size());
-    if (isRoot) {
-      amrex::DistributionMapping test_dmap;
-      test_dmap.RoundRobinProcessorMap(
-        amrex::DistributionMapping::ConvertCostRealToLong(rcost),
-        amrex::ParallelDescriptor::NProcs(), false);
-      amrex::DistributionMapping::ComputeDistributionMappingEfficiency(
-        a_costs.DistributionMap(), rcost, &currentEfficiency);
-      amrex::DistributionMapping::ComputeDistributionMappingEfficiency(
-        test_dmap, rcost, &testEfficiency);
-      pmap = test_dmap.ProcessorMap();
-    }
-    amrex::ParallelDescriptor::Bcast(pmap.data(), pmap.size(), root);
-    a_dmap = amrex::DistributionMapping(std::move(pmap));
-  } else {
-    amrex::Abort("PeleLM::balancedDistributionMap: unknown method");
-  }
+  a_dmap =
+    makeBalancedDMap(a_costs, a_method, currentEfficiency, testEfficiency);
 
   // The IO rank decides whether the new map is better enough
+  const int root = amrex::ParallelDescriptor::IOProcessorNumber();
   int better = 0;
-  if (isRoot && m_loadBalanceEffRatioThreshold > 0.0) {
+  if (
+    amrex::ParallelDescriptor::MyProc() == root &&
+    m_loadBalanceEffRatioThreshold > 0.0) {
     better = static_cast<int>(
       testEfficiency > m_loadBalanceEffRatioThreshold * currentEfficiency);
   }
@@ -540,6 +511,46 @@ PeleLM::balancedDistributionMap(
   return better != 0;
 }
 
+amrex::DistributionMapping
+PeleLM::makeBalancedDMap(
+  const amrex::LayoutData<amrex::Real>& a_costs,
+  const int a_method,
+  amrex::Real& a_currentEff,
+  amrex::Real& a_newEff)
+{
+  // Built on the IO rank, which alone sets the efficiencies, and broadcast
+  const int root = amrex::ParallelDescriptor::IOProcessorNumber();
+  if (a_method == LoadBalanceMethod::SFC) {
+    return amrex::DistributionMapping::makeSFC(
+      a_costs, a_currentEff, a_newEff, true, root);
+  }
+  if (a_method == LoadBalanceMethod::Knapsack) {
+    return amrex::DistributionMapping::makeKnapSack(
+      a_costs, a_currentEff, a_newEff, knapsackMaxBoxes(a_costs.size()), true,
+      root);
+  }
+  if (a_method != LoadBalanceMethod::RoundRobin) {
+    amrex::Abort("PeleLM::makeBalancedDMap: unknown method");
+  }
+  // As makeSFC and makeKnapSack do: unsorted (sorting takes a collective)
+  amrex::Vector<amrex::Real> rcost(a_costs.size());
+  amrex::ParallelDescriptor::GatherLayoutDataToVector(a_costs, rcost, root);
+  amrex::Vector<int> pmap(a_costs.size());
+  if (amrex::ParallelDescriptor::MyProc() == root) {
+    amrex::DistributionMapping test_dmap;
+    test_dmap.RoundRobinProcessorMap(
+      amrex::DistributionMapping::ConvertCostRealToLong(rcost),
+      amrex::ParallelDescriptor::NProcs(), false);
+    amrex::DistributionMapping::ComputeDistributionMappingEfficiency(
+      a_costs.DistributionMap(), rcost, &a_currentEff);
+    amrex::DistributionMapping::ComputeDistributionMappingEfficiency(
+      test_dmap, rcost, &a_newEff);
+    pmap = test_dmap.ProcessorMap();
+  }
+  amrex::ParallelDescriptor::Bcast(pmap.data(), pmap.size(), root);
+  return amrex::DistributionMapping(std::move(pmap));
+}
+
 void
 PeleLM::computeCosts(
   const int a_lev,
@@ -551,12 +562,31 @@ PeleLM::computeCosts(
   case LoadBalanceCost::Ncell: {
 #ifdef AMREX_USE_EB
     if (a_ebWeights) {
-      computeEBCellCosts(a_lev, a_costs);
+      // Weight per cell of a box, by the box's type: the extra work of cut
+      // cells falls on their whole box, and covered boxes skip most kernels.
+      // The level's own flags when the layout is the level's, else fresh ones.
+      const amrex::BoxArray& ba = a_costs.boxArray();
+      const amrex::DistributionMapping& dm = a_costs.DistributionMap();
+      amrex::FabArray<amrex::EBCellFlagFab> fresh;
+      const amrex::FabArray<amrex::EBCellFlagFab>* flags = &fresh;
+      if (a_lev <= finest_level && ba == grids[a_lev] && dm == dmap[a_lev]) {
+        flags = &EBFactory(a_lev).getMultiEBCellFlagFab();
+      } else {
+        fresh = makeEBCellFlags(a_lev, ba, dm, 0);
+      }
+      for (amrex::MFIter mfi(a_costs, false); mfi.isValid(); ++mfi) {
+        const amrex::Box& bx = mfi.validbox();
+        const amrex::FabType type = (*flags)[mfi].getType(bx);
+        const int w = (type == amrex::FabType::covered)
+                        ? 0
+                        : ((type == amrex::FabType::regular) ? 2 : 1);
+        a_costs[mfi] =
+          m_loadBalanceEBWeights[w] * static_cast<amrex::Real>(bx.numPts());
+      }
       return;
     }
-#else
-    amrex::ignore_unused(a_ebWeights);
 #endif
+    amrex::ignore_unused(a_ebWeights);
     for (amrex::MFIter mfi(a_costs, false); mfi.isValid(); ++mfi) {
       a_costs[mfi] = static_cast<amrex::Real>(mfi.validbox().numPts());
     }
@@ -645,19 +675,14 @@ PeleLM::removeCoveredGrids(
     amrex::BoxArray needed;
     if (lev < a_newFinest) {
       const amrex::IntVect rr = refRatio(lev);
-      amrex::IntVect nneed;
-      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        nneed[idim] = (m_nGrowState + rr[idim] - 1) / rr[idim] + 1 + nProper();
-      }
+      const amrex::IntVect nneed =
+        (amrex::IntVect(m_nGrowState) + rr - 1) / rr + 1 + nProper();
       needed = amrex::coarsen(a_grids[lev + 1], rr);
       needed.grow(nneed);
     }
 
-    // EB flags straight from the index space: the level is not built yet
-    const amrex::DistributionMapping dm(ba);
-    amrex::FabArray<amrex::EBCellFlagFab> flags(ba, dm, 1, nbuf);
-    amrex::EB2::IndexSpace::top().getLevel(geom[lev]).fillEBCellFlag(
-      flags, geom[lev]);
+    const auto flags =
+      makeEBCellFlags(lev, ba, amrex::DistributionMapping(ba), nbuf);
     // Outside a non-periodic domain there are no cells to protect
     const amrex::Box gdomain = geom[lev].growPeriodicDomain(nbuf);
     // The finer level's ghost cells may reach this level across a periodic
@@ -705,32 +730,18 @@ PeleLM::removeCoveredGrids(
   }
 }
 
-void
-PeleLM::computeEBCellCosts(
-  const int a_lev, amrex::LayoutData<amrex::Real>& a_costs)
+amrex::FabArray<amrex::EBCellFlagFab>
+PeleLM::makeEBCellFlags(
+  const int a_lev,
+  const amrex::BoxArray& a_ba,
+  const amrex::DistributionMapping& a_dm,
+  const int a_ng) const
 {
-  BL_PROFILE("PeleLMeX::computeEBCellCosts()");
-
-  // EB flags straight from the index space: no factory needed, so this also
-  // costs BoxArrays whose level does not exist yet.
-  amrex::FabArray<amrex::EBCellFlagFab> flags(
-    a_costs.boxArray(), a_costs.DistributionMap(), 1, 0);
+  amrex::FabArray<amrex::EBCellFlagFab> flags(a_ba, a_dm, 1, a_ng);
   amrex::EB2::IndexSpace::top()
     .getLevel(geom[a_lev])
     .fillEBCellFlag(flags, geom[a_lev]);
-
-  // The extra cost of cut cells (EB data, redistribution, cut-cell kernel
-  // paths) falls on their whole box, and covered boxes skip most kernels:
-  // so the weight is per cell of a box, by the box's type.
-  for (amrex::MFIter mfi(flags, false); mfi.isValid(); ++mfi) {
-    const amrex::Box& bx = mfi.validbox();
-    const amrex::FabType type = flags[mfi].getType(bx);
-    const int w = (type == amrex::FabType::covered)
-                    ? 0
-                    : ((type == amrex::FabType::regular) ? 2 : 1);
-    a_costs[mfi] =
-      m_loadBalanceEBWeights[w] * static_cast<amrex::Real>(bx.numPts());
-  }
+  return flags;
 }
 #endif
 
@@ -740,31 +751,12 @@ PeleLM::makeLoadBalancedDMap(
 {
   BL_PROFILE("PeleLMeX::makeLoadBalancedDMap()");
 
-  amrex::DistributionMapping dm(a_ba);
-
-  // Cost each box over the default dmap, then gather the costs on every rank
-  // so that all of them build the same balanced dmap.
-  amrex::LayoutData<amrex::Real> cost(a_ba, dm);
+  // Cost each box over the default dmap, whatever its balance
+  amrex::LayoutData<amrex::Real> cost(a_ba, amrex::DistributionMapping(a_ba));
   computeCosts(a_lev, cost, a_costMethod, true);
-  amrex::Vector<amrex::Real> costsVec(a_ba.size());
-  amrex::ParallelDescriptor::GatherLayoutDataToVector(
-    cost, costsVec, amrex::ParallelContext::IOProcessorNumberSub());
-  amrex::ParallelDescriptor::Bcast(
-    costsVec.data(), costsVec.size(),
-    amrex::ParallelContext::IOProcessorNumberSub());
-
-  amrex::Real efficiency = 0.0;
-  if (m_loadBalanceMethod == LoadBalanceMethod::SFC) {
-    dm = amrex::DistributionMapping::makeSFC(costsVec, a_ba, efficiency);
-  } else if (m_loadBalanceMethod == LoadBalanceMethod::Knapsack) {
-    dm = amrex::DistributionMapping::makeKnapSack(
-      costsVec, efficiency, knapsackMaxBoxes(a_ba.size()));
-  } else if (m_loadBalanceMethod == LoadBalanceMethod::RoundRobin) {
-    dm.RoundRobinProcessorMap(
-      amrex::DistributionMapping::ConvertCostRealToLong(costsVec),
-      amrex::ParallelDescriptor::NProcs());
-  }
-  return dm;
+  amrex::Real currentEff = 0.0;
+  amrex::Real newEff = 0.0;
+  return makeBalancedDMap(cost, m_loadBalanceMethod, currentEff, newEff);
 }
 
 amrex::DistributionMapping
@@ -772,7 +764,7 @@ PeleLM::MakeDistributionMap(int lev, amrex::BoxArray const& ba)
 {
 #ifdef AMREX_USE_EB
   // Before the level holds data the cell count is the only cost available;
-  // with EB it is weighted by cell type.
+  // with EB it is weighted by box type.
   if (m_doLoadBalance != 0) {
     return makeLoadBalancedDMap(lev, ba, LoadBalanceCost::Ncell);
   }
