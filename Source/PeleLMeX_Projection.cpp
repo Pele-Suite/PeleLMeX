@@ -412,7 +412,7 @@ PeleLM::velocityProjection(
   if (incremental == 0) {
     const bool lowMach = (m_incompressible == 0);
     const bool mapped = m_mesh_mapping;
-    // Incompressible: constant dt/rho (using m_dt, as before)
+    // Incompressible: constant m_dt/m_rho; low Mach: a_dt/rho at a_rhoTime
     const amrex::Real soverrho_const = lowMach ? 0.0 : m_dt / m_rho;
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto* ldataOld_p = getLevelDataPtr(lev, AmrOldTime);
@@ -431,14 +431,13 @@ PeleLM::velocityProjection(
         coveredBoxes(ldataNew_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
         ldataNew_p->state, amrex::IntVect(0), AMREX_SPACEDIM,
-        [=, dt = a_dt] AMREX_GPU_DEVICE(
-          int box_no, int i, int j, int k, int n) noexcept {
+        [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
           if (is_covered[box_no] != 0) {
             return;
           }
           amrex::Array4<amrex::Real> vel(state_new_ma[box_no], VELX);
           const amrex::Real soverrho =
-            lowMach ? dt / rho_ma[box_no](i, j, k) : soverrho_const;
+            lowMach ? a_dt / rho_ma[box_no](i, j, k) : soverrho_const;
           if (mapped) {
             vel(i, j, k, n) += gp_old_ma[box_no](i, j, k, n) * soverrho /
                                fac_ma[box_no](i, j, k, n);

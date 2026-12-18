@@ -264,36 +264,6 @@ PeleLM::calcViscosity(const TimeStamp a_time)
 }
 
 void
-PeleLM::setViscosityFromDiffusivity(const TimeStamp a_time)
-{
-  BL_PROFILE("PeleLMeX::setViscosityFromDiffusivity()");
-  if (m_incompressible != 0) { // diff_cc is not used: constant viscosity
-    calcViscosity(a_time);
-    return;
-  }
-  // getTransportCoeff writes mu to diff_cc component NUM_SPECIES + 1, from
-  // the same state and over the same cells as getVelViscosity. Fully
-  // EB-covered boxes get calcViscosity's positive placeholder, as diff_cc
-  // is zero there and some consumers (soot) divide by the viscosity.
-  for (int lev = 0; lev <= finest_level; ++lev) {
-    auto* ldata_p = getLevelDataPtr(lev, a_time);
-    auto const& dma = ldata_p->diff_cc.const_arrays();
-    auto const& vma = ldata_p->visc_cc.arrays();
-    const auto is_covered =
-      coveredBoxes(ldata_p->visc_cc, ldata_p->visc_cc.nGrowVect());
-    amrex::ParallelFor(
-      ldata_p->visc_cc, ldata_p->visc_cc.nGrowVect(),
-      [dma, vma,
-       is_covered] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-        vma[box_no](i, j, k) = (is_covered[box_no] != 0)
-                                 ? 1.0
-                                 : dma[box_no](i, j, k, NUM_SPECIES + 1);
-      });
-  }
-  amrex::Gpu::streamSynchronize();
-}
-
-void
 PeleLM::calcDiffusivity(const TimeStamp a_time)
 {
   BL_PROFILE("PeleLMeX::calcDiffusivity()");
@@ -324,17 +294,21 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
     // MultiArrays
     auto const& sma = ldata_p->state.const_arrays();
     auto const& dma = ldata_p->diff_cc.arrays();
+    // The transport model also gives mu: set the viscosity from it rather
+    // than evaluating it again in calcViscosity (same state, same cells)
+    auto const& vma = ldata_p->visc_cc.arrays();
 #ifdef PELE_USE_PLASMA
     auto const& kma = ldata_p->mob_cc.arrays();
 #endif
 
-    // Fully EB-covered boxes: no transport evaluation, zero coefficients
+    // Fully EB-covered boxes: no transport evaluation, zero coefficients and
+    // calcViscosity's positive viscosity placeholder (soot divides by it)
     const auto is_covered =
       coveredBoxes(ldata_p->diff_cc, ldata_p->diff_cc.nGrowVect());
 
     amrex::ParallelFor(
       ldata_p->diff_cc, ldata_p->diff_cc.nGrowVect(),
-      [sma, dma, soret_idx, ltransparm, do_fixed_Le, do_fixed_Pr, do_soret,
+      [sma, dma, vma, soret_idx, ltransparm, do_fixed_Le, do_fixed_Pr, do_soret,
        Le_inv, Pr_inv, leosparm, is_covered
 #if PELE_USE_PLASMA
        ,
@@ -350,6 +324,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
             kma[box_no](i, j, k, n) = 0.0;
           }
 #endif
+          vma[box_no](i, j, k) = 1.0;
           return;
         }
         getTransportCoeff<pele::physics::PhysicsType::eos_type>(
@@ -361,6 +336,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
           amrex::Array4<amrex::Real>(dma[box_no], NUM_SPECIES),
           amrex::Array4<amrex::Real>(dma[box_no], NUM_SPECIES + 1), ltransparm,
           leosparm);
+        vma[box_no](i, j, k) = dma[box_no](i, j, k, NUM_SPECIES + 1);
 #ifdef PELE_USE_PLASMA
         getKappaSp(
           i, j, k, mwt.arr, zk,
@@ -371,9 +347,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
 #endif
       });
 
-    // Fill the diff_aux MF with specified Schmidt number, or assuming unity
-    // Lewis number (lambda / cp) when the Schmidt number is <= 0
-    // Mixture cp, computed once if any auxiliary needs it
+    // Mixture cp for the unity-Lewis auxiliaries, computed once if any
     amrex::MultiFab cp_cc;
     if (
       std::any_of(
@@ -389,8 +363,7 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
         [state_arr, cp_arr, leosparm, is_covered] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k) noexcept {
           if (is_covered[box_no] != 0) {
-            cp_arr[box_no](i, j, k) = 1.0; // unused: diff_aux is zeroed
-            return;
+            return; // not read: diff_aux is zeroed there
           }
           getCpmixGivenRYT(
             i, j, k,
@@ -400,6 +373,8 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
             amrex::Array4<amrex::Real>(cp_arr[box_no]), leosparm);
         });
     }
+    // Fill the diff_aux MF with specified Schmidt number, or assuming unity
+    // Lewis number (lambda / cp) when the Schmidt number is <= 0
     for (int n = 0; n < m_nAux; ++n) {
       auto const& diff_aux_arr = ldata_p->diff_aux_cc.arrays();
       auto const& diff_arr = ldata_p->diff_cc.const_arrays();

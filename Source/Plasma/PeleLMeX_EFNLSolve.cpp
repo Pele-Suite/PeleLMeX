@@ -396,6 +396,17 @@ PeleLM::implicitNonLinearSolve(
       ldata_p->state, ldataNLs_p->nlState, 1, PHIV, 1, nGrowNL);
   }
 
+  // The face transport is rebuilt by the next solve: free it rather than
+  // hold it until then, once the kernels using it are done
+  amrex::Gpu::streamSynchronize();
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    auto ldataNLs_p = getLevelDataNLSolvePtr(lev);
+    for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+      ldataNLs_p->mobE_ec[idim].clear();
+      ldataNLs_p->diffE_ec[idim].clear();
+    }
+  }
+
   if (ef_verbose) {
     amrex::Real run_time = amrex::ParallelDescriptor::second() - strt_time;
     amrex::ParallelDescriptor::ReduceRealMax(

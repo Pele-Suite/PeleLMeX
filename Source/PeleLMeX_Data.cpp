@@ -223,10 +223,14 @@ PeleLM::AdvanceAdvData::AdvanceAdvData(
   const int a_incompressible,
   const int a_nAux,
   const int nGrowAdv,
-  const int nGrowMAC)
+  const int nGrowMAC,
+  const bool a_keepPrediction)
 {
   // Resize Vectors
   umac.resize(a_finestLevel + 1);
+  if (a_keepPrediction) {
+    umac_pred.resize(a_finestLevel + 1);
+  }
   AofS.reserve(a_finestLevel + 1);
   if (a_incompressible == 0) {
     chi.reserve(a_finestLevel + 1);
@@ -248,6 +252,10 @@ PeleLM::AdvanceAdvData::AdvanceAdvData(
         amrex::convert(ba[lev], amrex::IntVect::TheDimensionVector(idim));
       umac[lev][idim].define(
         faceba, dm[lev], 1, nGrowMAC, amrex::MFInfo(), *factory[lev]);
+      if (a_keepPrediction) {
+        umac_pred[lev][idim].define(
+          faceba, dm[lev], 1, nGrowMAC, amrex::MFInfo(), *factory[lev]);
+      }
 #ifdef PELE_USE_PLASMA
       uDrift[lev][idim].define(
         faceba, dm[lev], NUM_IONS, nGrowMAC, amrex::MFInfo(), *factory[lev]);

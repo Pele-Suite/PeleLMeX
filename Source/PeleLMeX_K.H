@@ -293,7 +293,6 @@ compute_divu(
   amrex::Real cpmix = c2m::Cp(cpmix_cgs); // CGS -> MKS conversion
 
   // Note: divu does not depend on extRho. See docs and PR #428 for details.
-  // Accumulate in a register: divu is written once.
   const amrex::Real denominv = 1.0 / (rho * cpmix * T(i, j, k));
   amrex::Real divu_loc =
     (specEnthDiff(i, j, k) + tempDiff(i, j, k) + extRhoH(i, j, k)) * denominv;
@@ -1033,17 +1032,15 @@ buildAdvectionForcing(
   //                + extRhoH - Sum{hk extRhoYk},
   // the same combination as in divU: an external source of species k
   // carries the enthalpy given in extRhoH, not hk(T)
-  // Accumulate in registers: each force is written once
   amrex::Real fT = dn(i, j, k, NUM_SPECIES) + ddn(i, j, k);
   for (int n = 0; n < NUM_SPECIES; ++n) {
     y[n] = rhoY(i, j, k, n) * rhoinv; // get y
     amrex::Real fY = dn(i, j, k, n);  // forceY = Dnk
     if (do_react != 0) {
-      fY += r(i, j, k, n); //         + Rk
+      fY += r(i, j, k, n); // + Rk
     }
-    fY += extRhoY(i, j, k, n);         //    + extRhoYk
-    fT -= fY * c2m::H(hi_spec_cgs[n]); // forceT -= Sum{ hk forceYk } with CGS
-                                       // -> MKS conversion of hk
+    fY += extRhoY(i, j, k, n);         // + extRhoYk
+    fT -= fY * c2m::H(hi_spec_cgs[n]); // - Sum{hk forceYk}, hk CGS -> MKS
     forceY(i, j, k, n) = fY;
   }
 
@@ -1100,7 +1097,6 @@ buildDiffusionForcing(
   const int* aux_diffuse,
   const int nAux) noexcept
 {
-  // Accumulate in registers: each force is written once
   for (int n = 0; n < NUM_SPECIES; ++n) {
     amrex::Real fY = a(i, j, k, n) +
                      0.5 * (dn(i, j, k, n) - dnp1k(i, j, k, n)) +

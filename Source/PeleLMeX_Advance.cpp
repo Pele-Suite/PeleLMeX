@@ -84,7 +84,7 @@ PeleLM::Advance(const int is_initIter)
   std::unique_ptr<AdvanceAdvData> advData;
   advData = std::make_unique<AdvanceAdvData>(
     finest_level, grids, dmap, m_factory, m_incompressible, m_nAux, m_nGrowAdv,
-    m_nGrowMAC);
+    m_nGrowMAC, (m_nSDCmax > 1) && !m_ext_sources_SDC);
 
   for (int lev = 0; lev <= finest_level; ++lev) {
     m_extSource[lev]->setVal(0.);
@@ -122,8 +122,7 @@ PeleLM::Advance(const int is_initIter)
 
   // compute t^{n} data
   if (m_incompressible == 0) {
-    calcDiffusivity(AmrOldTime);
-    setViscosityFromDiffusivity(AmrOldTime);
+    calcDiffusivity(AmrOldTime); // also sets the viscosity
 #ifdef PELE_USE_PLASMA
     poissonSolveEF(AmrOldTime);
 #endif
@@ -274,17 +273,11 @@ PeleLM::Advance(const int is_initIter)
   if (m_verbose > 1) {
     VelAdvStart = amrex::ParallelDescriptor::second();
   }
-  // Re-evaluate viscosity only if scalar updated. With divu, calcDivU has
-  // just evaluated the transport (including mu) on the post-SDC state.
-  // This relies on that call using computeDiffusionTerm = 1 (it runs
-  // calcDiffusivity(AmrNewTime)) and on nothing changing the new state in
-  // between: otherwise diff_cc would hold a stale mu.
-  if (m_incompressible == 0) {
-    if (m_has_divu != 0) {
-      setViscosityFromDiffusivity(AmrNewTime);
-    } else {
-      calcViscosity(AmrNewTime);
-    }
+  // Re-evaluate viscosity only if scalar updated. With divu, the
+  // calcDiffusivity(AmrNewTime) in calcDivU (computeDiffusionTerm = 1) has
+  // just set it from the post-SDC state.
+  if (m_incompressible == 0 && m_has_divu == 0) {
+    calcViscosity(AmrNewTime);
   }
 
   // Compute t^{n+1/2} velocity advection term
@@ -437,44 +430,28 @@ PeleLM::oneSDC(
     MACStart = amrex::ParallelDescriptor::second();
   }
   // Predict face velocity with Godunov. The prediction only uses t^n data,
-  // so with several SDC iterations it is done once and restored afterwards
-  // (macProject overwrites umac), unless the external sources it includes
-  // are updated in the iterations.
-  const bool keepPrediction = (m_nSDCmax > 1) && !m_ext_sources_SDC;
-  // Copy all the face components, ghosts included
-  const auto copyFaces =
-    [this](
-      amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>& a_dst,
-      const amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>&
-        a_src) {
+  // so when advData keeps it (several SDC iterations, external sources not
+  // updated in them) it is done once and restored afterwards, as
+  // macProject overwrites umac.
+  const bool keepPrediction = !advData->umac_pred.empty();
+  if (keepPrediction && sdcIter > 1) {
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+        amrex::MultiFab::Copy(
+          advData->umac[lev][idim], advData->umac_pred[lev][idim], 0, 0, 1,
+          advData->umac_pred[lev][idim].nGrowVect());
+      }
+    }
+  } else {
+    predictVelocity(advData);
+    if (keepPrediction) {
       for (int lev = 0; lev <= finest_level; ++lev) {
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           amrex::MultiFab::Copy(
-            a_dst[lev][idim], a_src[lev][idim], 0, 0, 1,
-            a_src[lev][idim].nGrowVect());
+            advData->umac_pred[lev][idim], advData->umac[lev][idim], 0, 0, 1,
+            advData->umac[lev][idim].nGrowVect());
         }
       }
-    };
-  if (sdcIter == 1 || !keepPrediction) {
-    predictVelocity(advData);
-    if (keepPrediction) {
-      advData->umac_pred.resize(finest_level + 1);
-      for (int lev = 0; lev <= finest_level; ++lev) {
-        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-          const auto& umac = advData->umac[lev][idim];
-          advData->umac_pred[lev][idim].define(
-            umac.boxArray(), umac.DistributionMap(), 1, umac.nGrowVect(),
-            amrex::MFInfo(), umac.Factory());
-        }
-      }
-      copyFaces(advData->umac_pred, advData->umac);
-    }
-  } else {
-    copyFaces(advData->umac, advData->umac_pred);
-    if (sdcIter == m_nSDCmax) {
-      // Not needed any more: free it once the copy kernels are done
-      amrex::Gpu::streamSynchronize();
-      advData->umac_pred.clear();
     }
   }
 

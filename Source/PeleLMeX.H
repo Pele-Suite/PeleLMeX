@@ -343,11 +343,13 @@ public:
       const int a_incompressible,
       const int a_nAux,
       const int a_nGrowAdv,
-      const int a_nGrowMAC);
+      const int a_nGrowMAC,
+      const bool a_keepPrediction = false);
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
       umac; // MAC face velocity
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
       umac_pred; // Predicted (unprojected) umac, kept over the SDC iterations
+                 // (empty unless a_keepPrediction)
     amrex::Vector<amrex::MultiFab> AofS; // Scalar advection term at t^(n+1/2)
     amrex::Vector<amrex::MultiFab>
       AofS_aux; // Scalar advection term for auxiliaries at t^(n+1/2)
@@ -758,9 +760,6 @@ public:
    * \param a_time either Old or New stamp
    */
   void calcViscosity(const PeleLM::TimeStamp a_time);
-  //! Copy the viscosity calcDiffusivity stored in diff_cc into visc_cc
-  //! (low-Mach only; saves a second transport evaluation)
-  void setViscosityFromDiffusivity(const PeleLM::TimeStamp a_time);
 
   /**
    * \brief Compute the face-centered turbulent viscosity on all levels
@@ -771,7 +770,8 @@ public:
 
   /**
    * \brief Compute the cell-centereds diffusivity on all levels
-   * filling the specified container of Old or New LevelData
+   * filling the specified container of Old or New LevelData, and its
+   * viscosity visc_cc from the same transport evaluation
    * \param a_time either Old or New stamp
    */
   void calcDiffusivity(const PeleLM::TimeStamp a_time);
