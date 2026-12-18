@@ -1091,7 +1091,7 @@ void
 PeleLM::loadBalanceChemLev(const int a_lev)
 {
   amrex::LayoutData<amrex::Real> new_cost(*m_baChem[a_lev], *m_dmapChem[a_lev]);
-  computeCosts(a_lev, new_cost, m_loadBalanceCostChem);
+  computeCosts(a_lev, new_cost, m_loadBalanceCostChem, false);
 
   amrex::DistributionMapping test_dmap;
   if (
