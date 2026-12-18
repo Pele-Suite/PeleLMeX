@@ -716,15 +716,20 @@ PeleLM::removeCoveredGrids(
       }
     }
     const amrex::Long ndropped = ba.size() - kept.size();
-    if (ndropped > 0) {
+    // Every box can be covered although ErrorEst clears the tags in covered
+    // cells: AMReX buffers the tags before it clears those outside the
+    // proper-nesting domain, so a level can come from buffered tags alone.
+    // Keep such a level whole, as without the drop.
+    if (ndropped > 0 && kept.isEmpty()) {
+      if (m_verbose > 0) {
+        amrex::Print() << " Level " << lev << ": all " << ba.size()
+                       << " boxes fully covered, kept\n";
+      }
+    } else if (ndropped > 0) {
       if (m_verbose > 0) {
         amrex::Print() << " Level " << lev << ": dropped " << ndropped << " of "
                        << ba.size() << " boxes, fully covered\n";
       }
-      // A level never loses every box: ErrorEst clears the tags in covered
-      // cells, so the box holding a tagged cell has fluid, and a finer level
-      // needs some of the boxes under it.
-      AMREX_ALWAYS_ASSERT(!kept.isEmpty());
       a_grids[lev] = amrex::BoxArray(std::move(kept));
     }
   }
