@@ -65,6 +65,11 @@ PeleLM::Evaluate()
     // the entire multi-level hierarchy
     if (evaluate_lst.canDerive(m_evaluatePlotVars[ivar])) {
       MLevaluate(GetVecOfPtrs(mf_plt), cnt, cntIncr, m_evaluatePlotVars[ivar]);
+      if (cntIncr != evaluate_lst.get(m_evaluatePlotVars[ivar])->numDerive()) {
+        amrex::Abort(
+          "PeleLM::evaluate(): " + m_evaluatePlotVars[ivar] +
+          " filled a different number of components than it registered");
+      }
 
       // Regular derived functions and State entries are called on a per level
       // basis derive function can handle both derived and state entries

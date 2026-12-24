@@ -252,96 +252,6 @@ PeleLM::WritePlotFile()
   }
 
   //----------------------------------------------------------------
-  // Number of components
-  int ncomp = 0;
-
-  // State
-  if (m_incompressible != 0) {
-    // Velocity + pressure gradients
-    ncomp = 2 * AMREX_SPACEDIM;
-  } else {
-    // State + pressure gradients
-    if (m_plot_grad_p != 0) {
-      ncomp = NVAR + AMREX_SPACEDIM;
-    } else {
-      ncomp = NVAR;
-    }
-    // Make the plot lighter by dropping species by default
-    if (m_plotStateSpec == 0) {
-      ncomp -= NUM_SPECIES;
-    }
-    if (m_has_divu != 0) {
-      ncomp += 1;
-    }
-  }
-
-  ncomp += m_nAux;
-
-  // Reactions
-  if ((m_do_react != 0) && (m_skipInstantRR == 0) && (m_plot_react != 0)) {
-    // Cons Rate
-    ncomp += nCompIR();
-    // FunctCall
-    ncomp += 1;
-    // Extras:
-    if (m_plotHeatRelease != 0) {
-      ncomp += 1;
-    }
-  }
-
-#ifdef AMREX_USE_EB
-  // Include volume fraction in plotfile
-  ncomp += 1;
-#endif
-
-#ifdef PELE_USE_RADIATION
-  if (do_rad_solve) {
-    ncomp += 3;
-  }
-#endif
-
-  // Derive
-  int deriveEntryCount = 0;
-  for (int ivar = 0; ivar < m_derivePlotVarCount; ++ivar) {
-    const PeleLMDeriveRec* rec = derive_lst.get(m_derivePlotVars[ivar]);
-    deriveEntryCount += rec->numDerive();
-  }
-  ncomp += deriveEntryCount;
-#ifdef PELE_USE_SPRAY
-  if (do_spray_particles) {
-    ncomp += SprayParticleContainer::NumDeriveVars();
-    if (SprayParticleContainer::plot_spray_src) {
-      ncomp += AMREX_SPACEDIM + 2 + SPRAY_FUEL_NUM;
-    }
-  }
-#endif
-
-#ifdef PELE_USE_PLASMA
-  if (m_do_extraEFdiags) {
-    ncomp += NUM_IONS * AMREX_SPACEDIM;
-  }
-#endif
-
-  if (m_do_les && m_plot_les) {
-    // Compute turbulent viscosity from current flow field at AmrNewTime
-    calcTurbViscosity(AmrNewTime);
-    ncomp += 1;
-  }
-
-  if (m_plot_extSource) {
-    ncomp += NVAR;
-  }
-
-  //----------------------------------------------------------------
-  // Plot MultiFabs
-  amrex::Vector<amrex::MultiFab> mf_plt;
-  mf_plt.reserve(finest_level + 1);
-  for (int lev = 0; lev <= finest_level; ++lev) {
-    mf_plt.emplace_back(
-      grids[lev], dmap[lev], ncomp, 0, amrex::MFInfo(), Factory(lev));
-  }
-
-  //----------------------------------------------------------------
   // Components names
   amrex::Vector<std::string> names;
   pele::physics::eos::speciesNames<pele::physics::PhysicsType::eos_type>(
@@ -452,12 +362,16 @@ PeleLM::WritePlotFile()
 #endif
 
   if (m_do_les && m_plot_les) {
+    // Compute turbulent viscosity from current flow field at AmrNewTime
+    calcTurbViscosity(AmrNewTime);
     plt_VarsName.push_back("viscturb");
   }
 
 #if NUM_ODE > 0
-  for (int n = 0; n < NUM_ODE; ++n) {
-    plt_VarsName.push_back(m_ode_names[n]);
+  if (m_incompressible == 0) { // The incompressible state is velocity only
+    for (int n = 0; n < NUM_ODE; ++n) {
+      plt_VarsName.push_back(m_ode_names[n]);
+    }
   }
 #endif
 
@@ -466,6 +380,16 @@ PeleLM::WritePlotFile()
     for (int ivar = 0; ivar < NVAR; ++ivar) {
       plt_VarsName.push_back("extsource_" + stateVariableName(ivar));
     }
+  }
+
+  //----------------------------------------------------------------
+  // Plot MultiFabs: one component per name
+  const int ncomp = static_cast<int>(plt_VarsName.size());
+  amrex::Vector<amrex::MultiFab> mf_plt;
+  mf_plt.reserve(finest_level + 1);
+  for (int lev = 0; lev <= finest_level; ++lev) {
+    mf_plt.emplace_back(
+      grids[lev], dmap[lev], ncomp, 0, amrex::MFInfo(), Factory(lev));
   }
 
   //----------------------------------------------------------------
@@ -634,14 +558,19 @@ PeleLM::WritePlotFile()
     }
 
 #if NUM_ODE > 0
-    amrex::MultiFab::Copy(
-      mf_plt[lev], m_leveldata_new[lev]->state, FIRSTODE, cnt, NUM_ODE, 0);
-    cnt += NUM_ODE;
+    if (m_incompressible == 0) {
+      amrex::MultiFab::Copy(
+        mf_plt[lev], m_leveldata_new[lev]->state, FIRSTODE, cnt, NUM_ODE, 0);
+      cnt += NUM_ODE;
+    }
 #endif
 
     if (m_plot_extSource) {
       amrex::MultiFab::Copy(mf_plt[lev], *m_extSource[lev], 0, cnt, NVAR, 0);
+      cnt += NVAR;
     }
+    AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+      cnt == ncomp, "WritePlotFile: filled components do not match the names");
 
 #ifdef AMREX_USE_EB
     if (m_plot_zeroEBcovered != 0) {
@@ -1385,6 +1314,8 @@ PeleLM::initLevelDataFromPlt(int a_lev, const std::string& a_dataPltFile)
     amrex::Abort("Couldn't find species mass fractions in pltfile");
   } else if (idT < 0) {
     amrex::Abort("Couldn't find temperature in pltfile");
+  } else if (idV < 0) {
+    amrex::Abort("Couldn't find x_velocity in pltfile");
   }
 #ifdef PELE_USE_PLASMA
   if (inE < 0 || iPhiV < 0) {
