@@ -4,9 +4,8 @@
 usage:
   state_inflow_test.py make <velocity_turbfile> <out_turbfile>
       [--nonperiodic-x]
-  state_inflow_test.py check <ghost_plane_prefix> [--map tanh --beta 2.0]
-      [--tol 1e-3]
-  state_inflow_test.py unset <ghost_plane_prefix> [--temp 298]
+  state_inflow_test.py check <ghost_plane_prefix> [--beta 2.0] [--tol 1e-3]
+  state_inflow_test.py unset <ghost_plane_prefix>
 
 make: copy a periodic (turb_box) turbulence file and append analytic scalar
 fields temp, Y(O2), Y(N2) (SCALARS_V1 trailer).  File transverse node i lies
@@ -20,8 +19,8 @@ check: compare the inflow ghost layers dumped by DiagFramePlane
 (input.3d_StateInflow) with these fields at the physical cell centres
 (X = turb_scale_loc * x, Z = turb_scale_loc * turb_conv_vel * t), and the
 density with the ideal gas law at 1 atm.  The tolerance covers the quadratic
-interpolation of the file; --map tanh selects the physical positions of a
-tanh-mapped x direction.  --nonperiodic-x marks the file non-periodic in x,
+interpolation of the file; --beta gives the physical positions of a
+tanh-mapped x direction (0: unmapped).  --nonperiodic-x marks the file non-periodic in x,
 so that sampling within half a file cell of its x ends aborts.
 
 unset: the ghost layers keep bcnormal's temperature (state inflow off).
@@ -41,6 +40,7 @@ from check_inflow_roundtrip import load_plane, tanh_x_from_xi  # noqa: E402
 SCALE = 2.0 * np.pi / 0.01  # turb_scale_loc of input.3d_StateInflow
 CONV = 5.0  # turb_conv_vel
 P_AMB = 101325.0
+T_BC = 298.0  # prob.T_mean
 W_O2, W_N2, R_GAS = 31.998e-3, 28.014e-3, 8.31446261815324
 
 
@@ -103,7 +103,7 @@ def ghost_planes(prefix):
     return planes
 
 
-def check(prefix, mapping, beta, tol):
+def check(prefix, beta, tol):
     planes = ghost_planes(prefix)
     worst = {}
     for d in planes:
@@ -113,8 +113,7 @@ def check(prefix, mapping, beta, tol):
         lo, hi = hdr["prob_lo"], hdr["prob_hi"]
         xc = lo[0] + (np.arange(nx) + 0.5) * (hi[0] - lo[0]) / nx
         yc = lo[1] + (np.arange(ny) + 0.5) * (hi[1] - lo[1]) / ny
-        if mapping == "tanh":
-            xc = tanh_x_from_xi(xc, beta, lo[0], hi[0])
+        xc = tanh_x_from_xi(xc, beta, lo[0], hi[0])
         X, Y = np.meshgrid(SCALE * xc, SCALE * yc, indexing="ij")
         Z = SCALE * CONV * hdr["time"]
         ref = {k: fn(X, Y, Z) for k, fn in FIELDS.items()}
@@ -135,13 +134,13 @@ def check(prefix, mapping, beta, tol):
     return 0 if ok else 1
 
 
-def unset(prefix, t_bc):
+def unset(prefix):
     err = 0.0
     for d in ghost_planes(prefix):
         hdr, a = load_plane(d)
-        err = max(err, np.abs(a[hdr["names"].index("temp")] - t_bc).max())
-    ok = err <= 1.0e-10 * t_bc
-    print(f"state inflow off: max |temp - {t_bc}| = {err:.3e} "
+        err = max(err, np.abs(a[hdr["names"].index("temp")] - T_BC).max())
+    ok = err <= 1.0e-10 * T_BC
+    print(f"state inflow off: max |temp - {T_BC}| = {err:.3e} "
           + ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
@@ -155,19 +154,17 @@ def main():
     m.add_argument("--nonperiodic-x", action="store_true")
     c = sub.add_parser("check")
     c.add_argument("prefix")
-    c.add_argument("--map", choices=["none", "tanh"], default="none")
-    c.add_argument("--beta", type=float, default=2.0)
+    c.add_argument("--beta", type=float, default=0.0)
     c.add_argument("--tol", type=float, default=1.0e-3)
     u = sub.add_parser("unset")
     u.add_argument("prefix")
-    u.add_argument("--temp", type=float, default=298.0)
     args = p.parse_args()
     if args.cmd == "make":
         make(args.src, args.dst, args.nonperiodic_x)
         return 0
     if args.cmd == "unset":
-        return unset(args.prefix, args.temp)
-    return check(args.prefix, args.map, args.beta, args.tol)
+        return unset(args.prefix)
+    return check(args.prefix, args.beta, args.tol)
 
 
 if __name__ == "__main__":

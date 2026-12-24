@@ -1,6 +1,7 @@
 #include <PeleLMeX.H>
 #include <turbinflow.H>
 #include <PeleLMeX_BCfill.H>
+#include <PeleLMeX_Utils.H>
 #include <AMReX_FillPatchUtil.H>
 #include <AMReX_REAL.H>
 #include <AMReX_Reduce.H>
@@ -457,7 +458,6 @@ PeleLM::fillpatch_state(
   amrex::MultiFab& a_state,
   const int nGhost)
 {
-  const StateInflowData sid = stateInflowData(a_time);
   ProbParm const* lprobparm = prob_parm_d;
   auto const* lpmfdata = pmf_data.device_parm();
   const int recycFull =
@@ -515,16 +515,15 @@ PeleLM::fillpatch_state(
     fillFromRecyclingPlane(a_state, 0, lev);
   }
 
+  const StateFill fill(
+    PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
+      lprobparm, lpmfdata, m_nAux,
+      static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
+      m_inlet_plane_dir, recycFull, m_map_eval},
+    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
   if (lev == 0) {
     amrex::PhysBCFunct<StateFill> bndry_func(
-      geom[lev], fetchBCRecArray(0, nCompState),
-      StateFill{
-        PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux,
-          static_cast<int>(turb_inflow->is_initialized()),
-          m_use_inlet_from_plane, m_inlet_plane_dir, recycFull, m_map_eval,
-          sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(0, nCompState), fill);
     FillPatchSingleLevel(
       a_state, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev]->state), &(m_leveldata_new[lev]->state)},
@@ -538,23 +537,9 @@ PeleLM::fillpatch_state(
     auto* mapper = getInterpolator(1, lev - 1);
 
     amrex::PhysBCFunct<StateFill> crse_bndry_func(
-      geom[lev - 1], fetchBCRecArray(0, nCompState),
-      StateFill{
-        PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux,
-          static_cast<int>(turb_inflow->is_initialized()),
-          m_use_inlet_from_plane, m_inlet_plane_dir, recycFull, m_map_eval,
-          sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
     amrex::PhysBCFunct<StateFill> fine_bndry_func(
-      geom[lev], fetchBCRecArray(0, nCompState),
-      StateFill{
-        PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux,
-          static_cast<int>(turb_inflow->is_initialized()),
-          m_use_inlet_from_plane, m_inlet_plane_dir, recycFull, m_map_eval,
-          sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(0, nCompState), fill);
     FillPatchTwoLevels(
       a_state, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev - 1]->state), &(m_leveldata_new[lev - 1]->state)},
@@ -577,18 +562,17 @@ PeleLM::fillpatch_density(
   const int rho_comp,
   const int nGhost)
 {
-  const StateInflowData sid = stateInflowData(a_time);
   ProbParm const* lprobparm = prob_parm_d;
   auto const* lpmfdata = pmf_data.device_parm();
+  const DensFill fill(
+    PeleLMCCFillExtDirDens<ProblemSpecificFunctions>{
+      lprobparm, lpmfdata, m_nAux, m_map_eval},
+    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
   if (lev == 0) {
 
     // Density
     amrex::PhysBCFunct<DensFill> bndry_func_rho(
-      geom[lev], fetchBCRecArray(DENSITY, 1),
-      DensFill{
-        PeleLMCCFillExtDirDens<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(DENSITY, 1), fill);
     FillPatchSingleLevel(
       a_density, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev]->state), &(m_leveldata_new[lev]->state)},
@@ -602,17 +586,9 @@ PeleLM::fillpatch_density(
 
     // Density
     amrex::PhysBCFunct<DensFill> crse_bndry_func_rho(
-      geom[lev - 1], fetchBCRecArray(DENSITY, 1),
-      DensFill{
-        PeleLMCCFillExtDirDens<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev - 1], fetchBCRecArray(DENSITY, 1), fill);
     amrex::PhysBCFunct<DensFill> fine_bndry_func_rho(
-      geom[lev], fetchBCRecArray(DENSITY, 1),
-      DensFill{
-        PeleLMCCFillExtDirDens<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(DENSITY, 1), fill);
     FillPatchTwoLevels(
       a_density, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev - 1]->state), &(m_leveldata_new[lev - 1]->state)},
@@ -633,18 +609,17 @@ PeleLM::fillpatch_species(
   const int rhoY_comp,
   const int nGhost)
 {
-  const StateInflowData sid = stateInflowData(a_time);
   ProbParm const* lprobparm = prob_parm_d;
   auto const* lpmfdata = pmf_data.device_parm();
+  const SpecFill fill(
+    PeleLMCCFillExtDirSpec<ProblemSpecificFunctions>{
+      lprobparm, lpmfdata, m_nAux, m_map_eval},
+    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
   if (lev == 0) {
 
     // Species
     amrex::PhysBCFunct<SpecFill> bndry_func(
-      geom[lev], fetchBCRecArray(FIRSTSPEC, NUM_SPECIES),
-      SpecFill{
-        PeleLMCCFillExtDirSpec<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(FIRSTSPEC, NUM_SPECIES), fill);
     FillPatchSingleLevel(
       a_species, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev]->state), &(m_leveldata_new[lev]->state)},
@@ -657,17 +632,9 @@ PeleLM::fillpatch_species(
 
     // Species
     amrex::PhysBCFunct<SpecFill> crse_bndry_func(
-      geom[lev - 1], fetchBCRecArray(FIRSTSPEC, NUM_SPECIES),
-      SpecFill{
-        PeleLMCCFillExtDirSpec<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev - 1], fetchBCRecArray(FIRSTSPEC, NUM_SPECIES), fill);
     amrex::PhysBCFunct<SpecFill> fine_bndry_func(
-      geom[lev], fetchBCRecArray(FIRSTSPEC, NUM_SPECIES),
-      SpecFill{
-        PeleLMCCFillExtDirSpec<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(FIRSTSPEC, NUM_SPECIES), fill);
     FillPatchTwoLevels(
       a_species, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev - 1]->state), &(m_leveldata_new[lev - 1]->state)},
@@ -688,16 +655,15 @@ PeleLM::fillpatch_temp(
   const int temp_comp,
   const int nGhost)
 {
-  const StateInflowData sid = stateInflowData(a_time);
   ProbParm const* lprobparm = prob_parm_d;
   auto const* lpmfdata = pmf_data.device_parm();
+  const TempFill fill(
+    PeleLMCCFillExtDirTemp<ProblemSpecificFunctions>{
+      lprobparm, lpmfdata, m_nAux, m_map_eval},
+    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
   if (lev == 0) {
     amrex::PhysBCFunct<TempFill> bndry_func(
-      geom[lev], fetchBCRecArray(TEMP, 1),
-      TempFill{
-        PeleLMCCFillExtDirTemp<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(TEMP, 1), fill);
     FillPatchSingleLevel(
       a_temp, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev]->state), &(m_leveldata_new[lev]->state)},
@@ -709,17 +675,9 @@ PeleLM::fillpatch_temp(
     auto* mapper = getInterpolator();
 
     amrex::PhysBCFunct<TempFill> crse_bndry_func(
-      geom[lev - 1], fetchBCRecArray(TEMP, 1),
-      TempFill{
-        PeleLMCCFillExtDirTemp<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev - 1], fetchBCRecArray(TEMP, 1), fill);
     amrex::PhysBCFunct<TempFill> fine_bndry_func(
-      geom[lev], fetchBCRecArray(TEMP, 1),
-      TempFill{
-        PeleLMCCFillExtDirTemp<ProblemSpecificFunctions>{
-          lprobparm, lpmfdata, m_nAux, m_map_eval, sid},
-        turb_inflow.get(), &m_state_inflow_h});
+      geom[lev], fetchBCRecArray(TEMP, 1), fill);
     FillPatchTwoLevels(
       a_temp, amrex::IntVect(nGhost), a_time,
       {&(m_leveldata_old[lev - 1]->state), &(m_leveldata_new[lev - 1]->state)},
@@ -1048,7 +1006,6 @@ PeleLM::fillcoarsepatch_state(
   amrex::MultiFab& a_state,
   const int nGhost)
 {
-  const StateInflowData sid = stateInflowData(a_time);
   AMREX_ASSERT(lev > 0);
   ProbParm const* lprobparm = prob_parm_d;
   auto const* lpmfdata = pmf_data.device_parm();
@@ -1070,22 +1027,16 @@ PeleLM::fillcoarsepatch_state(
   // MakeNewLevelFromCoarse / RemakeLevel.
   auto* mapper = getInterpolator(m_regrid_interp_method, lev - 1);
 
+  const StateFill fill(
+    PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
+      lprobparm, lpmfdata, m_nAux,
+      static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
+      m_inlet_plane_dir, recycFull, m_map_eval},
+    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
   amrex::PhysBCFunct<StateFill> crse_bndry_func(
-    geom[lev - 1], fetchBCRecArray(0, nCompState),
-    StateFill{
-      PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-        lprobparm, lpmfdata, m_nAux,
-        static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
-        m_inlet_plane_dir, recycFull, m_map_eval, sid},
-      turb_inflow.get(), &m_state_inflow_h});
+    geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
   amrex::PhysBCFunct<StateFill> fine_bndry_func(
-    geom[lev], fetchBCRecArray(0, nCompState),
-    StateFill{
-      PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-        lprobparm, lpmfdata, m_nAux,
-        static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
-        m_inlet_plane_dir, recycFull, m_map_eval, sid},
-      turb_inflow.get(), &m_state_inflow_h});
+    geom[lev], fetchBCRecArray(0, nCompState), fill);
   InterpFromCoarseLevel(
     a_state, amrex::IntVect(nGhost), a_time, m_leveldata_new[lev - 1]->state, 0,
     0, nCompState, geom[lev - 1], geom[lev], crse_bndry_func, 0,
@@ -1287,16 +1238,8 @@ PeleLM::addTurbInflowToBox(
     pele::physics::turbinflow::TurbInflow::transverseDirs(dir, tdir1, tdir2);
     const auto gd = geom[lev].data();
 
-    amrex::Vector<amrex::Real> x_phys(a_bx.length(tdir1));
-    amrex::Vector<amrex::Real> y_phys(a_bx.length(tdir2));
-    for (int i = 0; i < static_cast<int>(x_phys.size()); ++i) {
-      x_phys[i] =
-        x_phys_cc_periodic(m_map_eval, tdir1, a_bx.smallEnd(tdir1) + i, gd);
-    }
-    for (int j = 0; j < static_cast<int>(y_phys.size()); ++j) {
-      y_phys[j] =
-        x_phys_cc_periodic(m_map_eval, tdir2, a_bx.smallEnd(tdir2) + j, gd);
-    }
+    const auto x_phys = inflowPositions(m_map_eval, tdir1, a_bx, gd);
+    const auto y_phys = inflowPositions(m_map_eval, tdir2, a_bx, gd);
 
     turb_inflow->add_turb(
       a_bx, a_data, 0, geom[lev].Domain(), x_phys, y_phys, a_time, dir, a_side);
@@ -1327,72 +1270,65 @@ PeleLM::initStateInflow()
       "peleLM.turbinflow_state (state inflow) does not support the Manifold "
       "EOS");
   }
-  if (!turb_inflow->is_initialized() || !turb_inflow->has_scalars()) {
-    amrex::Abort(
-      "peleLM.turbinflow_state = 1, but no turbinflow file has scalar fields");
-  }
 
   bool any_active = false;
-  for (int dir = 0; dir < AMREX_SPACEDIM; ++dir) {
-    for (int high = 0; high < 2; ++high) {
-      const auto side =
-        (high != 0) ? amrex::Orientation::high : amrex::Orientation::low;
-      const auto names = turb_inflow->scalar_names(dir, side);
-      if (names.empty()) {
+  for (amrex::OrientationIter oit; oit.isValid(); ++oit) {
+    const amrex::Orientation ori = oit();
+    const int dir = ori.coordDir();
+    const auto names = turb_inflow->scalar_names(dir, ori.faceDir());
+    if (names.empty()) {
+      continue;
+    }
+    StateInflowFace& face = m_state_inflow_h.face[ori];
+    pele::physics::turbinflow::TurbInflow::transverseDirs(
+      dir, face.tdir1, face.tdir2);
+    face.spec_s.fill(-1);
+    int nspec = 0;
+    amrex::Vector<std::string> ignored;
+    for (int s = 0; s < static_cast<int>(names.size()); ++s) {
+      const std::string& name = names[s];
+      if (name == "temp") {
+        face.temp_s = s;
         continue;
       }
-      StateInflowFace& face =
-        m_state_inflow_h.face[stateInflowFace(dir, high != 0)];
-      pele::physics::turbinflow::TurbInflow::transverseDirs(
-        dir, face.tdir1, face.tdir2);
-      face.spec_s.fill(-1);
-      amrex::Vector<std::string> ignored;
-      for (int s = 0; s < static_cast<int>(names.size()); ++s) {
-        const std::string& name = names[s];
-        if (name == "temp") {
-          face.temp_s = s;
-          continue;
-        }
-        // Y(<species>): the state's rho.Y(<species>) component
-        const std::string rhoY = "rho." + name;
-        if (name.starts_with("Y(") && isStateVariable(rhoY)) {
-          face.spec_s[stateVariableIndex(rhoY) - FIRSTSPEC] = s;
-          face.nspec_s += 1;
-        } else {
-          ignored.push_back(name);
-        }
+      // Y(<species>): the state's rho.Y(<species>) component
+      const std::string rhoY = "rho." + name;
+      if (name.starts_with("Y(") && isStateVariable(rhoY)) {
+        face.spec_s[stateVariableIndex(rhoY) - FIRSTSPEC] = s;
+        nspec += 1;
+      } else {
+        ignored.push_back(name);
       }
-      const std::string where = "(dir " + std::to_string(dir) + ", " +
-                                ((high != 0) ? "high" : "low") + ")";
-      if (!ignored.empty()) {
-        amrex::Print() << " WARNING: state inflow on face " << where
-                       << " ignores the turbinflow scalar(s):";
-        for (const auto& n : ignored) {
-          amrex::Print() << " " << n;
-        }
-        amrex::Print() << " (recognized: temp, Y(<species>))\n";
+    }
+    const std::string where = "(dir " + std::to_string(dir) + ", " +
+                              (ori.isHigh() ? "high" : "low") + ")";
+    if (!ignored.empty()) {
+      amrex::Print() << " WARNING: state inflow on face " << where
+                     << " ignores the turbinflow scalar(s):";
+      for (const auto& n : ignored) {
+        amrex::Print() << " " << n;
       }
-      if (face.temp_s < 0 && face.nspec_s == 0) {
-        continue;
-      }
-      face.active = 1;
-      any_active = true;
-      if (m_verbose != 0) {
-        amrex::Print() << " State inflow on face " << where << ": "
-                       << ((face.temp_s >= 0) ? "temp, " : "") << face.nspec_s
-                       << " species from the turbinflow file, the rest from "
-                          "bcnormal\n";
-      }
+      amrex::Print() << " (recognized: temp, Y(<species>))\n";
+    }
+    if (face.temp_s < 0 && nspec == 0) {
+      continue;
+    }
+    face.active = 1;
+    any_active = true;
+    if (m_verbose != 0) {
+      amrex::Print() << " State inflow on face " << where << ": "
+                     << ((face.temp_s >= 0) ? "temp, " : "") << nspec
+                     << " species from the turbinflow file, the rest from "
+                        "bcnormal\n";
     }
   }
   if (!any_active) {
     amrex::Abort(
       "peleLM.turbinflow_state = 1, but no turbinflow file has a temp or "
-      "Y(<species>) field");
+      "Y(<species>) scalar field");
   }
-  m_state_inflow_d.resize(1);
-  amrex::Gpu::htod_memcpy(
-    m_state_inflow_d.data(), &m_state_inflow_h, sizeof(StateInflowMap));
+  m_state_inflow_d =
+    convertToDeviceVector(amrex::Vector<StateInflowMap>{m_state_inflow_h});
 }
 
 void
@@ -1412,7 +1348,7 @@ PeleLM::updateTurbConvectedDistance(const amrex::Real a_time)
 }
 
 StateInflowData
-PeleLM::stateInflowData(const amrex::Real a_time)
+PeleLM::prepareStateInflow(const amrex::Real a_time)
 {
   StateInflowData sid;
   if (m_turbinflow_state == 0) {

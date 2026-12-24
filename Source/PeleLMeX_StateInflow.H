@@ -2,7 +2,6 @@
 #define PELELMEX_STATEINFLOW_H
 
 #include <AMReX_Array.H>
-#include <AMReX_GpuQualifiers.H>
 #include <AMReX_REAL.H>
 #include <mechanism.H>
 
@@ -11,11 +10,7 @@
 // PelePhysics/Source/Utility/TurbInflow), imposed on top of bcnormal by the
 // ext_dir fill functors (applyStateInflow, PeleLMeX_BCfill.H).  The velocity
 // of the same file goes through the usual TurbInflow path.
-//
-// Recognized scalar names (PeleLMeX plotfile names): temp, Y(<species>).
-// Whatever the file supplies replaces the bcnormal value; the rest is kept,
-// the mass fractions are normalized, and density, rhoY and rhoH follow from
-// the EOS at the ambient pressure.
+// What it replaces and keeps is described in LMeXControls.rst.
 
 namespace pele::physics::turbinflow {
 struct TurbFileSampler;
@@ -28,24 +23,18 @@ struct StateInflowFace
   int tdir1 = 0; //!< Transverse directions, in TurbInflow's order
   int tdir2 = 0;
   int temp_s = -1; //!< Scalar index of temp, -1 if absent
-  int nspec_s = 0; //!< Number of species in the file
   //! Scalar index of Y(k), -1 if absent
   amrex::GpuArray<int, NUM_SPECIES> spec_s{};
 };
 
-//! Every face, indexed by stateInflowFace()
+//! Every face, indexed by amrex::Orientation
 struct StateInflowMap
 {
   amrex::GpuArray<StateInflowFace, 2 * AMREX_SPACEDIM> face{};
 };
 
-AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int
-stateInflowFace(const int dir, const bool high) noexcept
-{
-  return 2 * dir + (high ? 1 : 0);
-}
-
-//! What a fill functor needs: null pointers without state inflow
+//! What a fill functor needs to impose the sampled temperature and species
+//! after bcnormal: null pointers, and nothing imposed, without state inflow
 struct StateInflowData
 {
   //! Device copy of the face map

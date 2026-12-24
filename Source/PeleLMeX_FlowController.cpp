@@ -49,9 +49,9 @@ PeleLM::initActiveControl()
   // state inflow overrides on its face
   if (
     (m_ctrl_active != 0) && (m_ctrl_useTemp == 0) &&
-    (m_turbinflow_state != 0) &&
-    (m_state_inflow_h.face[stateInflowFace(m_ctrl_flameDir, false)].active !=
-     0)) {
+    (m_state_inflow_h
+       .face[amrex::Orientation(m_ctrl_flameDir, amrex::Orientation::low)]
+       .active != 0)) {
     amrex::Error(
       "active_control with the fuel consumption (use_temp = 0) is not "
       "supported with state inflow (peleLM.turbinflow_state) on its inflow "

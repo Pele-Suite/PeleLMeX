@@ -1526,9 +1526,10 @@ public:
   // Y(<species>)) to the faces they feed (applyStateInflow, BCfill.H)
   void initStateInflow();
 
-  // What the ext_dir fill functors need for the state inflow at a_time
-  // (empty without it); StateInflowBndryFunc adds each box's samplers.
-  StateInflowData stateInflowData(const amrex::Real a_time);
+  // What the ext_dir fill functors need for the state inflow at a_time (empty
+  // without it). Sets the convected distance the samplers are taken at: call
+  // it right before the fill, at the same time.
+  StateInflowData prepareStateInflow(const amrex::Real a_time);
 
   // Inject synthetic turbulence into one inflow-adjacent ghost box. Wraps
   // the PelePhysics call so that the mesh-mapping case, which must supply
