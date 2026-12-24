@@ -520,7 +520,7 @@ PeleLM::fillpatch_state(
       lprobparm, lpmfdata, m_nAux,
       static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
       m_inlet_plane_dir, recycFull, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
+    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
   if (lev == 0) {
     amrex::PhysBCFunct<StateFill> bndry_func(
       geom[lev], fetchBCRecArray(0, nCompState), fill);
@@ -567,7 +567,7 @@ PeleLM::fillpatch_density(
   const DensFill fill(
     PeleLMCCFillExtDirDens<ProblemSpecificFunctions>{
       lprobparm, lpmfdata, m_nAux, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
+    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
   if (lev == 0) {
 
     // Density
@@ -614,7 +614,7 @@ PeleLM::fillpatch_species(
   const SpecFill fill(
     PeleLMCCFillExtDirSpec<ProblemSpecificFunctions>{
       lprobparm, lpmfdata, m_nAux, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
+    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
   if (lev == 0) {
 
     // Species
@@ -660,7 +660,7 @@ PeleLM::fillpatch_temp(
   const TempFill fill(
     PeleLMCCFillExtDirTemp<ProblemSpecificFunctions>{
       lprobparm, lpmfdata, m_nAux, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
+    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
   if (lev == 0) {
     amrex::PhysBCFunct<TempFill> bndry_func(
       geom[lev], fetchBCRecArray(TEMP, 1), fill);
@@ -1032,7 +1032,7 @@ PeleLM::fillcoarsepatch_state(
       lprobparm, lpmfdata, m_nAux,
       static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
       m_inlet_plane_dir, recycFull, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &m_state_inflow_h);
+    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
   amrex::PhysBCFunct<StateFill> crse_bndry_func(
     geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
   amrex::PhysBCFunct<StateFill> fine_bndry_func(
@@ -1279,7 +1279,7 @@ PeleLM::initStateInflow()
     if (names.empty()) {
       continue;
     }
-    StateInflowFace& face = m_state_inflow_h.face[ori];
+    StateInflowFace& face = state_inflow->map_h.face[ori];
     pele::physics::turbinflow::TurbInflow::transverseDirs(
       dir, face.tdir1, face.tdir2);
     face.spec_s.fill(-1);
@@ -1327,8 +1327,8 @@ PeleLM::initStateInflow()
       "peleLM.turbinflow_state = 1, but no turbinflow file has a temp or "
       "Y(<species>) scalar field");
   }
-  m_state_inflow_d =
-    convertToDeviceVector(amrex::Vector<StateInflowMap>{m_state_inflow_h});
+  state_inflow->map_d =
+    convertToDeviceVector(amrex::Vector<StateInflowMap>{state_inflow->map_h});
 }
 
 void
@@ -1356,7 +1356,7 @@ PeleLM::prepareStateInflow(const amrex::Real a_time)
   }
   // The samplers are taken during the fill, at its time
   updateTurbConvectedDistance(a_time);
-  sid.map = m_state_inflow_d.data();
+  sid.map = state_inflow->map_d.data();
   sid.p_amb = (m_pNew > 0.0) ? m_pNew : m_pOld;
   AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     sid.p_amb > 0.0, "state inflow: ambient pressure not set yet");

@@ -3,8 +3,9 @@
 
 usage:
   state_inflow_test.py make <velocity_turbfile> <out_turbfile>
-      [--nonperiodic-x]
+      [--nonperiodic-x] [--fields temp ...]
   state_inflow_test.py check <ghost_plane_prefix> [--beta 2.0] [--tol 1e-3]
+      [--level 0] [--fields temp ...]
   state_inflow_test.py unset <ghost_plane_prefix>
 
 make: copy a periodic (turb_box) turbulence file and append analytic scalar
@@ -22,6 +23,8 @@ density with the ideal gas law at 1 atm.  The tolerance covers the quadratic
 interpolation of the file; --beta gives the physical positions of a
 tanh-mapped x direction (0: unmapped).  --nonperiodic-x marks the file non-periodic in x,
 so that sampling within half a file cell of its x ends aborts.
+--level checks the planes of that level, which must cover the face.  --fields
+gives the scalars the file has (default all): the others keep bcnormal's values.
 
 unset: the ghost layers keep bcnormal's temperature (state inflow off).
 """
@@ -59,7 +62,16 @@ FIELDS = {
 }
 
 
-def make(src, dst, nonperiodic_x):
+def bc_state(xc, yc, lo, hi):
+    """bcnormal's state (pelelmex_prob.H), kept for what the file does not
+    have: air, with an O2-rich disc in the middle of the face."""
+    x, y = np.meshgrid(xc, yc, indexing="ij")
+    rad = np.hypot(x - 0.5 * (lo[0] + hi[0]), y - 0.5 * (lo[1] + hi[1]))
+    o2 = np.where(rad < 0.15 * (hi[0] - lo[0]), 0.5, 0.233)
+    return {"temp": np.full_like(x, T_BC), "Y(O2)": o2, "Y(N2)": 1.0 - o2}
+
+
+def make(src, dst, nonperiodic_x, fields):
     shutil.copytree(src, dst, dirs_exist_ok=True)
     with open(os.path.join(dst, "HDR")) as f:
         hdr = f.read().split("\n")
@@ -83,17 +95,17 @@ def make(src, dst, nonperiodic_x):
     ).encode()
     offsets = []
     with open(os.path.join(dst, "DAT"), "ab") as f:
-        for fn in FIELDS.values():
+        for name in fields:
             for k in range(nz):
                 offsets.append(f.tell())
                 f.write(head)
-                plane = fn(X, Y, (k + 0.5) * dz)
+                plane = FIELDS[name](X, Y, (k + 0.5) * dz)
                 # Fortran order: first index fastest
                 f.write(np.asarray(plane, "<f8").T.tobytes())
     with open(os.path.join(dst, "HDR"), "a") as f:
-        f.write(f"SCALARS_V1 {len(FIELDS)}\n" + " ".join(FIELDS) + "\n")
+        f.write(f"SCALARS_V1 {len(fields)}\n" + " ".join(fields) + "\n")
         f.write("\n".join(map(str, offsets)) + "\n")
-    print(f"wrote {dst}: {len(FIELDS)} scalar fields x {nz} planes")
+    print(f"wrote {dst}: {len(fields)} scalar fields x {nz} planes")
 
 
 def ghost_planes(prefix):
@@ -103,11 +115,13 @@ def ghost_planes(prefix):
     return planes
 
 
-def check(prefix, beta, tol):
+def check(prefix, beta, tol, level, fields):
     planes = ghost_planes(prefix)
     worst = {}
     for d in planes:
-        hdr, a = load_plane(d)
+        hdr, a = load_plane(d, level)
+        if np.isnan(a).any():
+            sys.exit(f"level {level} does not cover the plane, or has NaNs, in {d}")
         names = hdr["names"]
         nx, ny = a.shape[1:]
         lo, hi = hdr["prob_lo"], hdr["prob_hi"]
@@ -116,7 +130,8 @@ def check(prefix, beta, tol):
         xc = tanh_x_from_xi(xc, beta, lo[0], hi[0])
         X, Y = np.meshgrid(SCALE * xc, SCALE * yc, indexing="ij")
         Z = SCALE * CONV * hdr["time"]
-        ref = {k: fn(X, Y, Z) for k, fn in FIELDS.items()}
+        ref = bc_state(xc, yc, lo, hi)
+        ref.update({k: FIELDS[k](X, Y, Z) for k in fields})
         ref["density"] = P_AMB / (
             R_GAS
             * ref["temp"]
@@ -156,15 +171,18 @@ def main():
     c.add_argument("prefix")
     c.add_argument("--beta", type=float, default=0.0)
     c.add_argument("--tol", type=float, default=1.0e-3)
+    c.add_argument("--level", type=int, default=0)
+    for q in (m, c):
+        q.add_argument("--fields", nargs="+", choices=list(FIELDS), default=list(FIELDS))
     u = sub.add_parser("unset")
     u.add_argument("prefix")
     args = p.parse_args()
     if args.cmd == "make":
-        make(args.src, args.dst, args.nonperiodic_x)
+        make(args.src, args.dst, args.nonperiodic_x, args.fields)
         return 0
     if args.cmd == "unset":
         return unset(args.prefix)
-    return check(args.prefix, args.beta, args.tol)
+    return check(args.prefix, args.beta, args.tol, args.level, args.fields)
 
 
 if __name__ == "__main__":

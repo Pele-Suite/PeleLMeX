@@ -38,5 +38,5 @@ trailer, written by the PelePhysics `TurbInflowGenerator` with
 `state_inflow_test.py check ghostState_` scores the dumped inflow ghost layers
 against them (`--beta 2.0` with `geometry.mesh_mapping = TanhStretchMap`).
 The `state` step of `regtest_checks.sh` (CTest `turbinflow-state-3d`) runs
-both, then walls in x and periodic x with a file non-periodic in x, and one
-run with the flag off.
+both, then two levels, a file with `temp` only, walls in x and periodic x with
+a file non-periodic in x, and one run with the flag off.

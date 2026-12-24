@@ -1,4 +1,5 @@
 #include "PeleLMeX.H"
+#include "PeleLMeX_BCfill.H"
 #include "pelelmex_prob.H"
 
 #include <sys/stat.h>
@@ -49,7 +50,7 @@ PeleLM::initActiveControl()
   // state inflow overrides on its face
   if (
     (m_ctrl_active != 0) && (m_ctrl_useTemp == 0) &&
-    (m_state_inflow_h
+    (state_inflow->map_h
        .face[amrex::Orientation(m_ctrl_flameDir, amrex::Orientation::low)]
        .active != 0)) {
     amrex::Error(

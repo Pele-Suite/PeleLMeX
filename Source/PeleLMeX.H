@@ -17,7 +17,6 @@
 #include "PeleLMeX_BPatch.H"
 #include "PeleLMeX_MeshMap.H"
 #include "PeleLMeX_MeshMappedCellConsInterp.H"
-#include "PeleLMeX_StateInflow.H"
 
 #ifdef AMREX_USE_ASCENT
 #include <AMReX_Conduit_Blueprint.H>
@@ -68,6 +67,10 @@ const std::string PrettyLine = " " + std::string(78, '=') + "\n";
 namespace pele::physics::turbinflow {
 struct TurbInflow;
 } // namespace pele::physics::turbinflow
+
+// State inflow, on top of TurbInflow (PeleLMeX_BCfill.H)
+struct StateInflow;
+struct StateInflowData;
 
 // Per-box covered flags from PeleLM::coveredBoxes(): is_covered[box_no] is
 // nonzero for a fully EB-covered box. Without EB, a compile-time 0.
@@ -2520,8 +2523,7 @@ public:
 
   // State inflow (temperature/species from the turbinflow files)
   int m_turbinflow_state = 0; //!< peleLM.turbinflow_state: read the scalars
-  StateInflowMap m_state_inflow_h;
-  amrex::Gpu::DeviceVector<StateInflowMap> m_state_inflow_d;
+  std::unique_ptr<StateInflow> state_inflow;
   pele::physics::turbforcing::TurbForcing turb_forcing;
 
   // Diagnostics
