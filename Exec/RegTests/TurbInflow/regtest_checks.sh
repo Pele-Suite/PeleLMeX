@@ -16,6 +16,9 @@
 #               interpolated at the physical positions
 #   covo        inflow from a periodic run's plot file and from its planes
 #               (PeriodicCases: a convected vortex)
+#   state       temperature and species from a file's scalar fields: uniform and
+#               tanh meshes, two levels, a file with temp only, walls or
+#               periodic in x with a file non-periodic in x, and the flag off
 #
 # Usage: regtest_checks.sh <test> <PeleLMeX-TurbInflow> <PeleLMeX-PeriodicCases>
 # <PeleTurb> <fcompare>, the executables as arguments so that CI's ctest_targets.py
@@ -104,6 +107,56 @@ covo)
     amrex.abort_on_unused_inputs=0
   ${COVO_RUN} "input.3d_CoVo_PltInput" ${OPTS} amr.max_step=20 \
     amrex.abort_on_unused_inputs=0
+  ;;
+state)
+  rm -rf TurbState TurbStateNPx TurbStateT ghostStateAmr_* ghostStateT_* ghostState_* ghostStateMap_* ghostStateWall_* \
+    ghostStatePer_* ghostStateOff_*
+  "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST TurbState
+  "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST \
+    TurbStateNPx --nonperiodic-x
+  ${RUN} "input.3d_StateInflow" ${OPTS}
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostState_
+  ${RUN} "input.3d_StateInflow" ${OPTS} \
+    geometry.mesh_mapping=TanhStretchMap TanhStretchMap.beta="2.0 0.0 0.0" \
+    peleLM.ghostPlane.file=ghostStateMap_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateMap_ \
+    --beta 2.0
+  # Two levels, the inflow face refined
+  ${RUN} "input.3d_StateInflow" ${OPTS} amr.max_level=1 amr.ref_ratio=2 \
+    amr.regrid_int=2 amr.n_error_buf=0 amr.grid_eff=1.0 \
+    amr.refinement_indicators=inflowFace amr.inflowFace.max_level=1 \
+    "amr.inflowFace.in_box_lo=0.0 0.0 0.0" \
+    "amr.inflowFace.in_box_hi=0.01 0.01 0.0025" \
+    peleLM.ghostPlane.file=ghostStateAmr_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateAmr_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateAmr_ --level 1
+  # A file with temp only: the mass fractions are bcnormal's (two streams)
+  "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST \
+    TurbStateT --fields temp
+  ${RUN} "input.3d_StateInflow" ${OPTS} turbinflow.lowZ.turb_file=TurbStateT \
+    peleLM.ghostPlane.file=ghostStateT_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateT_ --fields temp
+  # Walls in x, the domain inside the file: the low corner ghost cells lie a
+  # quarter of a cell from the file's end (prob_lo x = 0.75 dx).  A file
+  # non-periodic in x needs linear interpolation
+  npx=(turbinflow.lowZ.turb_file=TurbStateNPx turbinflow.lowZ.interp_type=linear
+    "geometry.prob_lo=0.000234375 0.0 0.0"
+    "geometry.prob_hi=0.007734375 0.01 0.01" "amr.n_cell=24 32 32")
+  ${RUN} "input.3d_StateInflow" ${OPTS} "${npx[@]}" "geometry.is_periodic=0 1 0" \
+    "peleLM.lo_bc=SlipWallAdiab Interior Inflow" \
+    "peleLM.hi_bc=SlipWallAdiab Interior Outflow" \
+    peleLM.ghostPlane.file=ghostStateWall_
+  # Linear interpolation: (dx^2/8) f'' of the fields, ~2e-3 here
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateWall_ --tol 3e-3
+  # The same with x periodic: a corner ghost cell sampled at its own position,
+  # not at its periodic image's, would abort (too close to the file's end)
+  ${RUN} "input.3d_StateInflow" ${OPTS} "${npx[@]}" \
+    peleLM.ghostPlane.file=ghostStatePer_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStatePer_ --tol 3e-3
+  # State inflow off: the file's scalars are not read, bcnormal's state stays
+  ${RUN} "input.3d_StateInflow" ${OPTS} peleLM.turbinflow_state=0 \
+    peleLM.ghostPlane.file=ghostStateOff_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" unset ghostStateOff_
   ;;
 *)
   echo "regtest_checks.sh: unknown test '$1'" >&2

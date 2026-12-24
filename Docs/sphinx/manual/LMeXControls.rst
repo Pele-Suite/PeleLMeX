@@ -49,6 +49,30 @@ to use this capability and the
 `PelePhysics  documentation <https://pele-suite.github.io/PelePhysics/Utility.html#turbulent-inflows>`_
 for the relevant input file flags.
 
+With ``peleLM.turbinflow_state = 1`` (default 0), PeleLMeX also imposes the
+temperature and species mass fractions on the face a turbulence file feeds, from
+the file's scalar fields (``SCALARS_V1`` trailer, written by the PelePhysics
+``TurbInflowGenerator`` with ``scalars = temp Y(O2) ...``). Without it, the scalar
+fields are not read. The recognized names are ``temp`` and ``Y(<species>)`` (others
+are reported and ignored); the run aborts if no file has one.
+
+* The sampled values replace the temperature and mass fractions set by
+  ``bcnormal``; whatever the file does not supply is kept. The mass fractions are
+  then normalized, and the density, ``rhoY`` and ``rhoH`` are recomputed from the
+  EOS at the ambient pressure.
+* The sampled scalars stay within the range of the file values around them
+  (PelePhysics limits their interpolation), so sharp fronts do not overshoot.
+* The ``bcnormal`` state is kept at positions outside the file, in ghost cells
+  beyond the domain in a non-periodic transverse direction, and in cells with no
+  mass fractions from either source. Ghost cells beyond a periodic boundary take
+  the state of their periodic image.
+* The file's velocity is injected as usual and added to the ``bcnormal`` velocity,
+  so a file holding the full velocity of a precursor should be used with a
+  ``bcnormal`` that sets no mean velocity on that face.
+* Limitations: 3D only, like ``TurbInflow``; a reacting (not incompressible) run;
+  an EOS other than ``Manifold``; at most one file with scalar fields per face; no
+  active control on the fuel (``active_control.use_temp = 0``) on that face.
+
 Grid/AMR parameters
 -------------------
 

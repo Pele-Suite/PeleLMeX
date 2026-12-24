@@ -1,4 +1,5 @@
 #include "PeleLMeX.H"
+#include "PeleLMeX_BCfill.H"
 #include "pelelmex_prob.H"
 
 #include <sys/stat.h>
@@ -43,6 +44,19 @@ PeleLM::initActiveControl()
   if (m_ctrl_flameDir > 2) {
     amrex::Error(
       "active_control.flow_dir MUST be 0, 1 or 2 for X, Y and Z resp.");
+  }
+
+  // The fuel-based control takes the inflow fuel density from bcnormal, which
+  // state inflow overrides on its face
+  if (
+    (m_ctrl_active != 0) && (m_ctrl_useTemp == 0) &&
+    (state_inflow->map_h
+       .face[amrex::Orientation(m_ctrl_flameDir, amrex::Orientation::low)]
+       .active != 0)) {
+    amrex::Error(
+      "active_control with the fuel consumption (use_temp = 0) is not "
+      "supported with state inflow (peleLM.turbinflow_state) on its inflow "
+      "face: use active_control.use_temp = 1");
   }
 
   // Initialize flow controller

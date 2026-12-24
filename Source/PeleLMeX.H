@@ -68,6 +68,10 @@ namespace pele::physics::turbinflow {
 struct TurbInflow;
 } // namespace pele::physics::turbinflow
 
+// State inflow, on top of TurbInflow (PeleLMeX_BCfill.H)
+struct StateInflow;
+struct StateInflowData;
+
 // Per-box covered flags from PeleLM::coveredBoxes(): is_covered[box_no] is
 // nonzero for a fully EB-covered box. Without EB, a compile-time 0.
 struct CoveredBoxFlags
@@ -1517,6 +1521,19 @@ public:
     const int lev,
     const amrex::Real a_time);
 
+  // With active inflow control, march through the turb data with the
+  // time-integrated controlled velocity (see fillTurbInflow)
+  void updateTurbConvectedDistance(const amrex::Real a_time);
+
+  // State inflow: map the scalar fields of the turbinflow files (temp,
+  // Y(<species>)) to the faces they feed (applyStateInflow, BCfill.H)
+  void initStateInflow();
+
+  // What the ext_dir fill functors need for the state inflow at a_time (empty
+  // without it). Sets the convected distance the samplers are taken at: call
+  // it right before the fill, at the same time.
+  StateInflowData prepareStateInflow(const amrex::Real a_time);
+
   // Inject synthetic turbulence into one inflow-adjacent ghost box. Wraps
   // the PelePhysics call so that the mesh-mapping case, which must supply
   // the injection face's physical cell-centre coordinates rather than let
@@ -2503,6 +2520,10 @@ public:
 
   // Turbulence injection
   std::unique_ptr<pele::physics::turbinflow::TurbInflow> turb_inflow;
+
+  // State inflow (temperature/species from the turbinflow files)
+  int m_turbinflow_state = 0; //!< peleLM.turbinflow_state: read the scalars
+  std::unique_ptr<StateInflow> state_inflow;
   pele::physics::turbforcing::TurbForcing turb_forcing;
 
   // Diagnostics

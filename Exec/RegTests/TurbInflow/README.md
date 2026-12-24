@@ -25,3 +25,18 @@ against interpolation in the file's Xi at the fine positions).
 `check_inflow_roundtrip.py` scores all of them (`--level` selects the AMR
 level of the ghost dump); the exact commands are in `regtest_checks.sh`,
 which the CTest tests (`turbinflow-*`, `Tests/CMakeLists.txt`) run.
+
+### State inflow
+
+A turbulence file may carry scalar fields next to the velocity (`SCALARS_V1`
+trailer, written by the PelePhysics `TurbInflowGenerator` with
+`scalars = temp Y(O2) ...`), imposed on the inflow face with
+`peleLM.turbinflow_state = 1` (see "Computational domain definition" in
+`LMeXControls.rst`).  `input.3d_StateInflow` injects `TurbState`, i.e.
+`TurbTEST` plus analytic fields
+(`state_inflow_test.py make TurbFileHIT/TurbTEST TurbState`), and
+`state_inflow_test.py check ghostState_` scores the dumped inflow ghost layers
+against them (`--beta 2.0` with `geometry.mesh_mapping = TanhStretchMap`).
+The `state` step of `regtest_checks.sh` (CTest `turbinflow-state-3d`) runs
+both, then two levels, a file with `temp` only, walls in x and periodic x with
+a file non-periodic in x, and one run with the flag off.
