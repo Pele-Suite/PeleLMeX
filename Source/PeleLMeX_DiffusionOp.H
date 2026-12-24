@@ -17,6 +17,16 @@
 
 class PeleLM;
 
+// The LES turbulent coefficient PeleLM::getDiffusivity adds to the molecular
+// one. Callers state it: it cannot be told from the component range, as a
+// matrix-based solver takes the species one component at a time.
+enum class TurbContrib {
+  None,      // molecular coefficient only
+  Viscosity, // + mu_t (one component)
+  Thermal,   // + lambda_t (one component)
+  Scalar     // + mu_t / Sc_t on every component (species, auxiliaries)
+};
+
 class DiffusionOp
 {
 public:
@@ -40,6 +50,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::BCRec> a_bcrec,
     const int ncomp,
     const int isPoissonSolve,
@@ -62,6 +73,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeffEB,
     const int bcoeffEB_comp,
     amrex::Vector<amrex::BCRec> a_bcrec,
@@ -91,6 +103,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::BCRec> a_bcrec,
     const int ncomp,
     const int do_avgDown,
@@ -108,6 +121,7 @@ public:
     amrex::Vector<amrex::MultiFab const*> const& a_density,
     amrex::Vector<amrex::MultiFab const*> const& a_bcoeff,
     const int bcoeff_comp,
+    const TurbContrib a_turb,
     amrex::Vector<amrex::MultiFab const*> const& a_EBvalue,
     amrex::Vector<amrex::MultiFab const*> const& a_EBbcoeff,
     amrex::Vector<amrex::BCRec> a_bcrec,

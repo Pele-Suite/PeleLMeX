@@ -780,7 +780,7 @@ public:
    * \param doZeroVisc zero_visc() call trigger
    * \param a_bcrec boundary conditions for the required components
    * \param a_diff_cc cell-centered data
-   * \param addTurbContrib turbulent contribution increment trigger
+   * \param a_turb LES turbulent coefficient to add
    */
   amrex::Array<amrex::MultiFab, AMREX_SPACEDIM> getDiffusivity(
     const int lev,
@@ -789,7 +789,7 @@ public:
     const int doZeroVisc,
     const amrex::Vector<amrex::BCRec>& bcrec,
     const amrex::MultiFab& beta_cc,
-    const int addTurbContrib = 0);
+    const TurbContrib a_turb = TurbContrib::None);
 
   /**
    * \brief Compute the explicit face-centered diffusion fluxes on all levels
