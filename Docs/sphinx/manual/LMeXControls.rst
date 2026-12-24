@@ -65,7 +65,7 @@ do not overshoot. The file's velocity is injected as usual and added to the
 ``bcnormal`` velocity, so a file holding the full velocity of a precursor should
 be used with a ``bcnormal`` that sets no mean velocity on that face. At most one
 file per face may carry scalar fields; this is 3D only, like ``TurbInflow``, and
-needs a reacting (not incompressible) run. Active control on the fuel
+needs a reacting (not incompressible) run and an EOS other than ``Manifold``. Active control on the fuel
 (``active_control.use_temp = 0``) is not supported on a face with state inflow.
 
 Grid/AMR parameters

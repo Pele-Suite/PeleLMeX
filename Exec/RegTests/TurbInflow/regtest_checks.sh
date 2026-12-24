@@ -21,8 +21,10 @@
 #               tanh-mapped mesh, against the fields at the physical positions;
 #               with walls in x and a file non-periodic in x whose end is
 #               within half a file cell of the corner ghost cells (which state
-#               inflow, like the velocity, does not sample); and with
-#               peleLM.turbinflow_state off, where bcnormal's state is kept
+#               inflow, like the velocity, does not sample); the same file with
+#               x periodic, whose corner ghost cells sample at their periodic
+#               image; and with peleLM.turbinflow_state off, where bcnormal's
+#               state is kept
 #
 # Usage: regtest_checks.sh <test> <PeleLMeX-TurbInflow> <PeleLMeX-PeriodicCases>
 # <PeleTurb> <fcompare>, the executables as arguments so that CI's ctest_targets.py
@@ -114,7 +116,7 @@ covo)
   ;;
 state)
   rm -rf TurbState TurbStateNPx ghostState_* ghostStateMap_* ghostStateWall_* \
-    ghostStateOff_*
+    ghostStatePer_* ghostStateOff_*
   "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST TurbState
   "${PYTHON}" "${SRC}/state_inflow_test.py" make TurbFileHIT/TurbTEST \
     TurbStateNPx --nonperiodic-x
@@ -137,6 +139,14 @@ state)
     peleLM.ghostPlane.file=ghostStateWall_
   # Linear interpolation: (dx^2/8) f'' of the fields, ~2e-3 here
   "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStateWall_ --tol 3e-3
+  # The same with x periodic: a corner ghost cell sampled at its own position,
+  # not at its periodic image's, would abort (too close to the file's end)
+  ${RUN} "input.3d_StateInflow" ${OPTS} turbinflow.lowZ.turb_file=TurbStateNPx \
+    turbinflow.lowZ.interp_type=linear \
+    "geometry.prob_lo=0.000234375 0.0 0.0" \
+    "geometry.prob_hi=0.007734375 0.01 0.01" "amr.n_cell=24 32 32" \
+    peleLM.ghostPlane.file=ghostStatePer_
+  "${PYTHON}" "${SRC}/state_inflow_test.py" check ghostStatePer_ --tol 3e-3
   # State inflow off: the file's scalars are not read, bcnormal's state stays
   ${RUN} "input.3d_StateInflow" ${OPTS} peleLM.turbinflow_state=0 \
     peleLM.ghostPlane.file=ghostStateOff_

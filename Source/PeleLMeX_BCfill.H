@@ -61,22 +61,48 @@ pelelm_bc_face_x(
 }
 
 /**
+ * \brief Physical transverse position along \p d at which state inflow
+ *        samples the file for cell index \p i.
+ *
+ * Beyond a periodic boundary it is the position of the periodic image inside
+ * the domain, so that both get the same state whatever the period of the
+ * file.  applyStateInflow() and the samplers it reads
+ * (StateInflowBndryFunc::positions()) must use the same positions: both take
+ * them from here.
+ */
+AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE amrex::Real
+stateInflowPosition(
+  MeshMapEvaluator const& mmap,
+  const int d,
+  int i,
+  amrex::GeometryData const& geom) noexcept
+{
+  if (geom.isPeriodic(d) != 0) {
+    const amrex::Box& domain = geom.Domain();
+    const int n = domain.length(d);
+    const int r = (i - domain.smallEnd(d)) % n;
+    i = domain.smallEnd(d) + ((r < 0) ? r + n : r);
+  }
+  return x_phys_cc_periodic(mmap, d, i, geom);
+}
+
+/**
  * \brief Impose the sampled state of the (\p idir, \p sgn) face on s_ext.
  *
  * Called by the ext_dir fill functors right after bcnormal, for ghost cell
- * \p iv with the same physical face coordinates \p x.  \p sgn = +1 is the
- * low side.  No-op when there are no samplers (no state inflow, or a box away
- * from its faces), the face has no state inflow, \p iv is beyond the domain
- * in a non-periodic transverse direction (as for the injected velocity), \p x
- * lies outside the file, or the composition is unset (no species from the
- * file, none from bcnormal): the bcnormal values are then kept.
+ * \p iv.  \p sgn = +1 is the low side.  No-op when there are no samplers (no
+ * state inflow, or a box away from its faces), the face has no state inflow,
+ * \p iv is beyond the domain in a non-periodic transverse direction (as for
+ * the injected velocity), its position (stateInflowPosition()) lies outside
+ * the file, or the composition is unset (no species from the file, none from
+ * bcnormal): the bcnormal values are then kept.
  */
 AMREX_GPU_DEVICE AMREX_FORCE_INLINE void
 applyStateInflow(
   const StateInflowData& a_sid,
   amrex::IntVect const& iv,
   amrex::GeometryData const& geom,
-  const amrex::Real x[AMREX_SPACEDIM],
+  MeshMapEvaluator const& mmap,
   const int idir,
   const int sgn,
   amrex::Real s_ext[NVAR]) noexcept
@@ -101,7 +127,9 @@ applyStateInflow(
   const auto& sampler = a_sid.sampler[f];
   // One stencil for all the sampled fields
   pele::physics::turbinflow::TurbFileSampler::Stencil st;
-  if (!sampler.locate(x[face.tdir1], x[face.tdir2], st)) {
+  if (!sampler.locate(
+        stateInflowPosition(mmap, face.tdir1, iv[face.tdir1], geom),
+        stateInflowPosition(mmap, face.tdir2, iv[face.tdir2], geom), st)) {
     return; // outside the file: keep the bcnormal state
   }
 
@@ -156,7 +184,7 @@ applyStateInflow(
   s_ext[RHOH] = rho * c2m::H(h_cgs);
   s_ext[TEMP] = T;
 #else
-  amrex::ignore_unused(a_sid, iv, geom, x, idir, sgn, s_ext);
+  amrex::ignore_unused(a_sid, iv, geom, mmap, idir, sgn, s_ext);
 #endif
 }
 
@@ -167,8 +195,8 @@ applyStateInflow(
  *
  * TurbInflow::scalar_sampler() loads the part of the file that the positions
  * it is given need, on this rank only, so a sampler is obtained for each box,
- * from the physical transverse positions the functor will sample (those of
- * pelelm_bc_face_x).  The samplers go to the device in a stream-ordered
+ * from the physical transverse positions the functor will sample
+ * (stateInflowPosition()).  The samplers go to the device in a stream-ordered
  * buffer.  Their keep handles can go once the kernels are launched: a chunk
  * is only replaced after the device is synchronized.
  *
@@ -247,8 +275,7 @@ private:
     });
   }
 
-  //! Physical cell-centre positions along \p d over \p bx, as
-  //! pelelm_bc_face_x computes them for the tangential directions.  Cells
+  //! Positions sampled along \p d over \p bx (stateInflowPosition()).  Cells
   //! beyond a non-periodic boundary are not sampled (applyStateInflow): they
   //! take the position of the last cell inside, so that the sampler loads
   //! only what the domain needs.
@@ -263,7 +290,7 @@ private:
       if (!periodic) {
         c = amrex::Clamp(c, domain.smallEnd(d), domain.bigEnd(d));
       }
-      x[i] = x_phys_cc_periodic(m_f.m_map_eval, d, c, gd);
+      x[i] = stateInflowPosition(m_f.m_map_eval, d, c, gd);
     }
     return x;
   }
@@ -419,7 +446,7 @@ struct PeleLMCCFillExtDirState
 
     // bcnormal() is defined in pelelmex_prob.H in problem directory in /Exec
     T::bcnormal(x, s_in, s_ext, idir, sgn, time, geom, *lprobparm, lpmfdata);
-    applyStateInflow(m_state_inflow, iv, geom, x, idir, sgn, s_ext);
+    applyStateInflow(m_state_inflow, iv, geom, m_map_eval, idir, sgn, s_ext);
 
     for (int n = 0; n < ncomp; ++n) {
       if (
@@ -616,7 +643,8 @@ struct PeleLMCCFillExtDirSpec
         // /Exec
         T::bcnormal(
           x, s_in, s_ext, idir, sgn, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, iv, geom, x, idir, sgn, s_ext);
+        applyStateInflow(
+          m_state_inflow, iv, geom, m_map_eval, idir, sgn, s_ext);
 
         for (int k = n; k < NUM_SPECIES; ++k) {
           if (mask[k] == mask[n]) {
@@ -696,7 +724,7 @@ struct PeleLMCCFillExtDirDens
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, iv, geom, x, idir, 1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, m_map_eval, idir, 1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
 
@@ -716,7 +744,7 @@ struct PeleLMCCFillExtDirDens
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, iv, geom, x, idir, -1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, m_map_eval, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
       }
@@ -881,7 +909,7 @@ struct PeleLMCCFillExtDirTemp
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, iv, geom, x, idir, 1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, m_map_eval, idir, 1, s_ext);
 
         state(iv, dcomp) = s_ext[TEMP];
 
@@ -901,7 +929,7 @@ struct PeleLMCCFillExtDirTemp
         // bcnormal() is defined in pelelmex_prob.H in problem directory in
         // /Exec
         T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
-        applyStateInflow(m_state_inflow, iv, geom, x, idir, -1, s_ext);
+        applyStateInflow(m_state_inflow, iv, geom, m_map_eval, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[TEMP];
       }

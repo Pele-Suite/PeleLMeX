@@ -1320,6 +1320,13 @@ PeleLM::initStateInflow()
       "peleLM.turbinflow_state (state inflow) requires a reacting run, not "
       "peleLM.incompressible");
   }
+  // The manifold's variables are not mass fractions to be normalized, and its
+  // EOS needs the table in the fill functors
+  if (pele::physics::PhysicsType::eos_type::identifier() == "Manifold") {
+    amrex::Abort(
+      "peleLM.turbinflow_state (state inflow) does not support the Manifold "
+      "EOS");
+  }
   if (!turb_inflow->is_initialized() || !turb_inflow->has_scalars()) {
     amrex::Abort(
       "peleLM.turbinflow_state = 1, but no turbinflow file has scalar fields");
