@@ -822,12 +822,22 @@ PeleLM::addWbarTerm(
     auto const& Wbar_boundary_ma =
       (have_boundary != 0) ? Wbar_boundary[lev].arrays() : Wbar_ma;
 
+    // Fully EB-covered boxes: Wbar = 0, read only by the EB-aware gradient
+    const auto is_covered = coveredBoxes(Wbar[lev], Wbar[lev].nGrowVect());
+
     amrex::ParallelFor(
       Wbar[lev], Wbar[lev].nGrowVect(),
       [rho_ma, rhoY_ma, Wbar_ma, gradY_ma, Wbar_boundary_ma, have_boundary,
-       leosparm, domain,
+       leosparm, domain, is_covered,
        phys_bc =
          m_phys_bc] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          Wbar_ma[box_no](i, j, k) = 0.0;
+          if (have_boundary != 0) {
+            Wbar_boundary_ma[box_no](i, j, k) = 0.0;
+          }
+          return;
+        }
         getMwmixGivenRY(
           i, j, k, rho_ma[box_no], rhoY_ma[box_no], Wbar_ma[box_no], leosparm);
         if (have_boundary != 0) { // need to impose gradWbar on boundary for
@@ -901,6 +911,9 @@ PeleLM::addWbarTerm(
     {
       for (amrex::MFIter mfi(*a_beta[lev], amrex::TilingIfNotGPU());
            mfi.isValid(); ++mfi) {
+        if (isCoveredBox(*a_beta[lev], mfi)) {
+          continue;
+        }
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
 
           // Get edge centered rhoYs
@@ -1034,6 +1047,9 @@ PeleLM::addSoretTerm(
       amrex::FArrayBox T_ed;
       for (amrex::MFIter mfi(*a_beta[lev], amrex::TilingIfNotGPU());
            mfi.isValid(); ++mfi) {
+        if (isCoveredBox(*a_beta[lev], mfi)) {
+          continue;
+        }
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
 
           // Get edge centered rhoYs
@@ -1176,12 +1192,19 @@ PeleLM::computeSpeciesEnthalpyFlux(
 #endif
     for (amrex::MFIter mfi(Enth, amrex::TilingIfNotGPU()); mfi.isValid();
          ++mfi) {
+      // Fully EB-covered box: zero enthalpy flux on its (covered) faces
+      const bool covered_box = isCoveredBox(Enth, mfi);
       for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         const amrex::Box& ebox = mfi.nodaltilebox(idim);
         auto const& spflux_ar = a_fluxes[lev][idim]->const_array(mfi, 0);
         auto const& enthflux_ar =
           a_fluxes[lev][idim]->array(mfi, NUM_SPECIES + 1);
         auto const& enth_ar = Enth_ec[idim].const_array(mfi);
+        if (covered_box) {
+          (*a_fluxes[lev][idim])[mfi].setVal<amrex::RunOn::Device>(
+            0.0, ebox, NUM_SPECIES + 1, 1);
+          continue;
+        }
         amrex::ParallelFor(
           ebox, [enthflux_ar, spflux_ar,
                  enth_ar] AMREX_GPU_DEVICE(int i, int j, int k) noexcept {
@@ -1282,18 +1305,26 @@ PeleLM::differentialDiffusionUpdate(
     auto const& fAux_ma =
       (m_nAux > 0) ? advData->Forcing_aux[lev].arrays() : fY_ma;
 
+    const auto is_covered =
+      coveredBoxes(advData->Forcing[lev], amrex::IntVect(0));
     amrex::ParallelFor(
       advData->Forcing[lev], amrex::IntVect(0), NUM_SPECIES,
-      [state_ma, fY_ma,
+      [is_covered, state_ma, fY_ma,
        dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real const> rhoY(state_ma[box_no], FIRSTSPEC);
         fY_ma[box_no](i, j, k, n) *= dt;
         fY_ma[box_no](i, j, k, n) += rhoY(i, j, k, n);
       });
     amrex::ParallelFor(
       advData->Forcing[lev], amrex::IntVect(0), m_nAux,
-      [aux_ma, fAux_ma,
+      [is_covered, aux_ma, fAux_ma,
        dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         fAux_ma[box_no](i, j, k, n) *= dt;
         fAux_ma[box_no](i, j, k, n) += aux_ma[box_no](i, j, k, n);
       });
@@ -1378,6 +1409,9 @@ PeleLM::differentialDiffusionUpdate(
 #endif
       for (amrex::MFIter mfi(ldata_p->state, amrex::TilingIfNotGPU());
            mfi.isValid(); ++mfi) {
+        if (isCoveredBox(ldata_p->state, mfi)) {
+          continue;
+        }
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           const amrex::Box& ebx = mfi.nodaltilebox(idim);
           auto const& flux_spec = fluxes[lev][idim].array(mfi);
@@ -1402,6 +1436,9 @@ PeleLM::differentialDiffusionUpdate(
 #endif
       for (amrex::MFIter mfi(ldata_p->state, amrex::TilingIfNotGPU());
            mfi.isValid(); ++mfi) {
+        if (isCoveredBox(ldata_p->state, mfi)) {
+          continue;
+        }
         for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
           const amrex::Box& ebx = mfi.nodaltilebox(idim);
           auto const& flux_spec = fluxes[lev][idim].array(mfi);
@@ -1458,10 +1495,14 @@ PeleLM::differentialDiffusionUpdate(
       auto const& dwbar_ma = diffData->Dwbar[lev].const_arrays();
       auto const& dT_ma = diffData->DT[lev].const_arrays();
 
+      const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
         ldata_p->state, amrex::IntVect(0), NUM_SPECIES,
-        [state_ma, dhat_ma, force_ma, dwbar_ma, dT_ma,
+        [is_covered, state_ma, dhat_ma, force_ma, dwbar_ma, dT_ma,
          dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           amrex::Array4<amrex::Real> rhoY(state_ma[box_no], FIRSTSPEC);
           rhoY(i, j, k, n) =
             force_ma[box_no](i, j, k, n) +
@@ -1479,10 +1520,14 @@ PeleLM::differentialDiffusionUpdate(
       auto const& force_ma = advData->Forcing[lev].const_arrays();
 
       auto const& dwbar_ma = diffData->Dwbar[lev].const_arrays();
+      const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
         ldata_p->state, amrex::IntVect(0), NUM_SPECIES,
-        [state_ma, dhat_ma, force_ma, dwbar_ma,
+        [is_covered, state_ma, dhat_ma, force_ma, dwbar_ma,
          dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           amrex::Array4<amrex::Real> rhoY(state_ma[box_no], FIRSTSPEC);
           rhoY(i, j, k, n) =
             force_ma[box_no](i, j, k, n) +
@@ -1499,10 +1544,14 @@ PeleLM::differentialDiffusionUpdate(
       auto const& force_ma = advData->Forcing[lev].const_arrays();
 
       auto const& dT_ma = diffData->DT[lev].const_arrays();
+      const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
         ldata_p->state, amrex::IntVect(0), NUM_SPECIES,
-        [state_ma, dhat_ma, force_ma, dT_ma,
+        [is_covered, state_ma, dhat_ma, force_ma, dT_ma,
          dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           amrex::Array4<amrex::Real> rhoY(state_ma[box_no], FIRSTSPEC);
           rhoY(i, j, k, n) =
             force_ma[box_no](i, j, k, n) +
@@ -1518,10 +1567,14 @@ PeleLM::differentialDiffusionUpdate(
       auto const& dhat_ma = diffData->Dhat[lev].const_arrays();
       auto const& force_ma = advData->Forcing[lev].const_arrays();
 
+      const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
         ldata_p->state, amrex::IntVect(0), NUM_SPECIES,
-        [state_ma, dhat_ma, force_ma,
+        [is_covered, state_ma, dhat_ma, force_ma,
          dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           amrex::Array4<amrex::Real> rhoY(state_ma[box_no], FIRSTSPEC);
           rhoY(i, j, k, n) =
             force_ma[box_no](i, j, k, n) + dt * dhat_ma[box_no](i, j, k, n);
@@ -1536,10 +1589,14 @@ PeleLM::differentialDiffusionUpdate(
       auto const& aux_ma = ldata_p->auxiliaries.arrays();
       auto const& dhat_aux_ma = diffData->Dhat_aux[lev].const_arrays();
       auto const& force_aux_ma = advData->Forcing_aux[lev].const_arrays();
+      const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
         ldata_p->state, amrex::IntVect(0), m_nAux,
-        [aux_ma, dhat_aux_ma, force_aux_ma,
+        [is_covered, aux_ma, dhat_aux_ma, force_aux_ma,
          dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           aux_ma[box_no](i, j, k, n) = force_aux_ma[box_no](i, j, k, n) +
                                        dt * dhat_aux_ma[box_no](i, j, k, n);
         });
@@ -1626,9 +1683,13 @@ PeleLM::differentialDiffusionUpdate(
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
       auto const& sma = ldata_p->state.arrays();
+      const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
       amrex::ParallelFor(
-        ldata_p->state, [sma, leosparm] AMREX_GPU_DEVICE(
+        ldata_p->state, [is_covered, sma, leosparm] AMREX_GPU_DEVICE(
                           int box_no, int i, int j, int k) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           getRHmixGivenTY(
             i, j, k, amrex::Array4<amrex::Real const>(sma[box_no], DENSITY),
             amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
@@ -1784,11 +1845,20 @@ PeleLM::deltaTIter_prepare(
     auto const& rhocp_ma = a_rhoCp[lev]->arrays();
     auto const& tsave_ma = a_Tsave[lev]->arrays();
 
+    // Fully EB-covered boxes: no deltaT source, unit rhoCp, T kept
+    const auto is_covered = coveredBoxes(ldataNew_p->state, amrex::IntVect(0));
+
     amrex::ParallelFor(
       ldataNew_p->state,
       [state_old_ma, state_new_ma, force_ma, dhat_ma, rhs_ma, rhocp_ma,
-       tsave_ma, dtinv, leosparm,
+       tsave_ma, dtinv, leosparm, is_covered,
        dt = m_dt] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          rhs_ma[box_no](i, j, k) = 0.0;
+          rhocp_ma[box_no](i, j, k) = 1.0;
+          tsave_ma[box_no](i, j, k) = state_new_ma[box_no](i, j, k, TEMP);
+          return;
+        }
         amrex::Array4<amrex::Real const> rhoH_o(state_old_ma[box_no], RHOH);
         amrex::Array4<amrex::Real const> rhoH_n(state_new_ma[box_no], RHOH);
         amrex::Array4<amrex::Real const> force(force_ma[box_no], NUM_SPECIES);
@@ -1912,9 +1982,13 @@ PeleLM::deltaTIter_update(
   for (int lev = 0; lev <= finest_level; ++lev) {
     auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
     auto const& sma = ldata_p->state.arrays();
+    const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
     amrex::ParallelFor(
-      ldata_p->state, [sma, leosparm] AMREX_GPU_DEVICE(
+      ldata_p->state, [is_covered, sma, leosparm] AMREX_GPU_DEVICE(
                         int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         getRHmixGivenTY(
           i, j, k, amrex::Array4<amrex::Real const>(sma[box_no], DENSITY),
           amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
@@ -1962,13 +2036,18 @@ PeleLM::getScalarDiffForce(
     auto const& dnp1_aux_ma =
       (m_nAux > 0) ? diffData->Dnp1_aux[lev].const_arrays() : dn_ma;
 
+    const auto is_covered =
+      coveredBoxes(advData->Forcing[lev], amrex::IntVect(0));
     amrex::ParallelFor(
       advData->Forcing[lev],
-      [dn_ma, dnp1_ma, r_ma, a_ma, ext_ma, f_ma, dwbar_ma, dT_ma, f_aux_ma,
-       a_aux_ma, dn_aux_ma, dnp1_aux_ma, do_react = m_do_react,
+      [is_covered, dn_ma, dnp1_ma, r_ma, a_ma, ext_ma, f_ma, dwbar_ma, dT_ma,
+       f_aux_ma, a_aux_ma, dn_aux_ma, dnp1_aux_ma, do_react = m_do_react,
        use_wbar = m_use_wbar, use_soret = m_use_soret, dp0dt = m_dp0dt,
        is_closed_ch = m_closed_chamber, nAux = m_nAux, aux_advect_d,
        aux_diffuse_d] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real const> ddn(dn_ma[box_no], NUM_SPECIES + 1);
         amrex::Array4<amrex::Real const> ddnp1(
           dnp1_ma[box_no], NUM_SPECIES + 1);

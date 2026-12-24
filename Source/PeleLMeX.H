@@ -69,6 +69,26 @@ namespace pele::physics::turbinflow {
 struct TurbInflow;
 } // namespace pele::physics::turbinflow
 
+// Per-box covered flags from PeleLM::coveredBoxes(): is_covered[box_no] is
+// nonzero for a fully EB-covered box. Without EB, a compile-time 0.
+struct CoveredBoxFlags
+{
+#ifdef AMREX_USE_EB
+  const int* flags = nullptr;
+  [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE int
+  operator[](int a_box) const noexcept
+  {
+    return flags[a_box];
+  }
+#else
+  [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE constexpr int
+  operator[](int /*a_box*/) const noexcept
+  {
+    return 0;
+  }
+#endif
+};
+
 class PeleLM : public amrex::AmrCore
 {
 
@@ -137,6 +157,14 @@ public:
     const amrex::DistributionMapping& dm) override;
 
   void ClearLevel(const int lev) override;
+
+  /**
+   * \brief Distribution map for a new BoxArray on a given level. With EB and
+   * load balancing on, balanced on the cell count weighted by box type;
+   * otherwise the AmrCore default.
+   */
+  [[nodiscard]] amrex::DistributionMapping
+  MakeDistributionMap(int lev, amrex::BoxArray const& ba) override;
   //-----------------------------------------------------------------------------
 
   //-----------------------------------------------------------------------------
@@ -422,9 +450,143 @@ public:
    * \param a_lev target level
    * \param a_costs LayoutData holding the cost for each box
    * \param a_costMethod cost method
+   * \param a_ebWeights with EB, weight the ncell cost by box type
+   * (m_loadBalanceEBWeights): true for the flow, false for the chemistry
    */
   void computeCosts(
-    const int a_lev, amrex::LayoutData<amrex::Real>& a_costs, int a_costMethod);
+    const int a_lev,
+    amrex::LayoutData<amrex::Real>& a_costs,
+    int a_costMethod,
+    bool a_ebWeights);
+
+  /**
+   * \brief A load-balanced DistributionMapping of the boxes of \p a_costs,
+   *        and whether it is better enough than theirs to use
+   *
+   * The IO rank builds it (\p a_method: SFC, Knapsack or RoundRobin) and
+   * broadcasts it, and decides from the two efficiencies (mean cost per rank
+   * over the largest) against load_balancing_efficiency_threshold. With no
+   * cost on any box (chemistry function calls before the first step) it
+   * keeps the current map.
+   * \param a_costs LayoutData holding the cost for each box, on its current
+   *        DistributionMapping
+   * \param a_method load balancing method
+   * \param a_dmap the balanced DistributionMapping, on every rank
+   * \param a_what what is balanced, for the verbose output
+   * \param a_verbose the verbosity above which the efficiencies are printed
+   * \return whether to use \p a_dmap, on every rank
+   */
+  bool balancedDistributionMap(
+    const amrex::LayoutData<amrex::Real>& a_costs,
+    int a_method,
+    amrex::DistributionMapping& a_dmap,
+    const std::string& a_what,
+    int a_verbose);
+
+  /**
+   * \brief The DistributionMapping \p a_method makes of the boxes of \p
+   * a_costs, on every rank, and on the IO rank the efficiencies (mean cost
+   * per rank over the largest) of the current and the new map
+   */
+  amrex::DistributionMapping makeBalancedDMap(
+    const amrex::LayoutData<amrex::Real>& a_costs,
+    int a_method,
+    amrex::Real& a_currentEff,
+    amrex::Real& a_newEff);
+
+  /**
+   * \brief Most boxes one rank takes in a knapsack balance of \p a_nboxes
+   *        boxes: m_loadBalanceKSfactor times the mean, rounded, and at least
+   *        the mean
+   */
+  [[nodiscard]] int knapsackMaxBoxes(amrex::Long a_nboxes) const;
+
+  /**
+   * \brief Distribution map for a BoxArray balanced with the flow load
+   * balancing method, the boxes costed with a_costMethod
+   * \param a_lev target level
+   * \param a_ba BoxArray to distribute
+   * \param a_costMethod cost method
+   */
+  amrex::DistributionMapping makeLoadBalancedDMap(
+    const int a_lev, const amrex::BoxArray& a_ba, const int a_costMethod);
+
+#ifdef AMREX_USE_EB
+  /**
+   * \brief EB cell flags of level \p a_lev on any BoxArray, straight from the
+   * EB index space: the level need not exist yet
+   */
+  [[nodiscard]] amrex::FabArray<amrex::EBCellFlagFab> makeEBCellFlags(
+    int a_lev,
+    const amrex::BoxArray& a_ba,
+    const amrex::DistributionMapping& a_dm,
+    int a_ng) const;
+
+  /**
+   * \brief Drop the fully EB-covered boxes of the new grids of levels
+   * a_lbase+1 to a_newFinest, to save memory. A box goes only if it stays
+   * covered grown by m_nGrowState cells, and none of the next finer level's
+   * grids needs it for nesting or for filling ghost cells, including across
+   * a periodic boundary.
+   * \param a_lbase finest level kept as is
+   * \param a_newFinest new finest level
+   * \param a_grids new grids, edited in place
+   */
+  void removeCoveredGrids(
+    const int a_lbase,
+    const int a_newFinest,
+    amrex::Vector<amrex::BoxArray>& a_grids);
+#endif
+
+  /**
+   * \brief Whether the cells of the MFIter's box, grown by a_ng, are all
+   * EB-covered (never without EB). A face-centered box counts by the cells
+   * it encloses.
+   * \param a_ebref MultiFab built with the level's EB factory, on the
+   * MFIter's BoxArray (any centering) and DistributionMapping
+   * \param a_mfi iterator over a FabArray of that layout
+   * \param a_ng ghost cells the kernel covers
+   */
+  [[nodiscard]] static bool isCoveredBox(
+    const amrex::MultiFab& a_ebref,
+    const amrex::MFIter& a_mfi,
+    const amrex::IntVect& a_ng = amrex::IntVect(0));
+
+  /**
+   * \brief Per-box flags of a MultiFab's local boxes: is_covered[box_no] is
+   * nonzero if that box is entirely EB-covered (see isCoveredBox), for
+   * kernels to skip fully covered boxes. Index it with the box_no of a
+   * MultiFab ParallelFor and capture it by value. The flags are cached per
+   * layout and ghost width until the grids change. Without EB it is a
+   * compile-time 0, so the kernels' checks fold away.
+   * \param a_mf MultiFab the kernel runs over
+   * \param a_ng ghost cells the kernel covers
+   * \param a_ebref MultiFab giving the EB flags when a_mf has no EB
+   * factory: same layout as a_mf
+   */
+  [[nodiscard]] CoveredBoxFlags coveredBoxes(
+    const amrex::MultiFab& a_mf,
+    const amrex::IntVect& a_ng,
+    const amrex::MultiFab* a_ebref = nullptr);
+
+  /**
+   * \brief Drop the cached covered-box flags (on any grid change)
+   */
+  void clearCoveredBoxesCache()
+  {
+#ifdef AMREX_USE_EB
+    m_coveredBoxesCache.clear();
+#endif
+  }
+
+  /**
+   * \brief Set the fully EB-covered boxes of a MultiFab (valid and ghost
+   * cells) to a value, so that kernels may skip those boxes and leave it
+   * there. No-op without EB.
+   * \param a_mf MultiFab, built with the level's EB factory
+   * \param a_val value
+   */
+  static void setCoveredBoxes(amrex::MultiFab& a_mf, amrex::Real a_val);
 
   /**
    * \brief Create/update the DMap used for chemistry on all levels
@@ -2559,6 +2721,27 @@ public:
   int m_loadBalanceMethodChem{LoadBalanceMethod::Knapsack};
   amrex::Real m_loadBalanceKSfactor{1.2};
   amrex::Real m_loadBalanceEffRatioThreshold{1.1};
+
+#ifdef AMREX_USE_EB
+  // EB ncell cost per cell of a covered, cut and regular box
+  amrex::Array<amrex::Real, 3> m_loadBalanceEBWeights{0.45, 1.3, 1.0};
+  // Drop fully covered boxes from the grids of levels > 0
+  int m_removeCoveredGrids = 1;
+
+  // Covered-box flags cached by coveredBoxes(). Each entry keeps copies of
+  // its BoxArray and DistributionMapping: their references stay alive, so a
+  // match on their key can never be a recycled address.
+  struct CoveredBoxesEntry
+  {
+    amrex::FabArrayBase::BDKey key;
+    amrex::BoxArray ba;
+    amrex::DistributionMapping dm;
+    amrex::IntVect ng;
+    bool has_eb{false};
+    amrex::Gpu::DeviceVector<int> flags;
+  };
+  amrex::Vector<CoveredBoxesEntry> m_coveredBoxesCache;
+#endif
   amrex::Vector<std::unique_ptr<amrex::LayoutData<amrex::Real>>> m_costs;
   amrex::Vector<amrex::Real> m_loadBalanceEff;
 

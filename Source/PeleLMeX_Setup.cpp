@@ -920,6 +920,27 @@ PeleLM::readParameters()
   parseUserKey(pp, "load_balancing_cost_estimate", lbcost, m_loadBalanceCost);
   pp.query(
     "load_balancing_efficiency_threshold", m_loadBalanceEffRatioThreshold);
+#ifdef AMREX_USE_EB
+  {
+    amrex::Vector<amrex::Real> w;
+    if (pp.queryarr("load_balancing_eb_weights", w) != 0) {
+      if (w.size() != 3) {
+        amrex::Abort(
+          "peleLM.load_balancing_eb_weights needs three values: the weights "
+          "of a covered, cut and regular box's cells");
+      }
+      if (w[0] < 0.0 || w[1] < 0.0 || w[2] < 0.0 || w[1] + w[2] <= 0.0) {
+        amrex::Abort(
+          "peleLM.load_balancing_eb_weights must be non-negative, with a "
+          "positive cut or regular weight");
+      }
+      for (int i = 0; i < 3; ++i) {
+        m_loadBalanceEBWeights[i] = w[i];
+      }
+    }
+  }
+  pp.query("remove_covered_grids", m_removeCoveredGrids);
+#endif
   // The chemistry keys share the flow keys' tables, whose "default" entries
   // are the flow defaults (sfc, ncell). Parse them only when given, so that
   // the chemistry defaults set in PeleLMeX.H apply otherwise.

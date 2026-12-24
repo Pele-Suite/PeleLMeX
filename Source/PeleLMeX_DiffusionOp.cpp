@@ -5,7 +5,6 @@
 #include <AMReX_String.H>
 #include <AMReX_GMRES_MLMG.H>
 #include <string>
-#include <type_traits>
 #include <utility>
 #ifdef AMREX_USE_HYPRE
 #include <AMReX_HypreMLABecLap.H>
@@ -17,66 +16,15 @@
 #endif
 
 namespace {
-// MLCellLinOp's coarse/fine limiter (bound-preserving coarse/fine ghost
-// values: setCFLimiter, computeCFLimiter, tightenCFLimiter) is recent in
-// AMReX: detect it so that PeleLMeX still builds against an AMReX without it.
-template <typename Op, typename = void>
-struct HasCFLimiter : std::false_type
-{
-};
-template <typename Op>
-struct HasCFLimiter<
-  Op,
-  std::void_t<
-    decltype(std::declval<Op&>().setCFLimiter(true)),
-    decltype(std::declval<Op&>().hasCFLimiter()),
-    decltype(std::declval<Op&>().computeCFLimiter(
-      std::declval<const amrex::Vector<const amrex::MultiFab*>&>())),
-    decltype(std::declval<Op&>().tightenCFLimiter(
-      std::declval<const amrex::Vector<const amrex::MultiFab*>&>()))>>
-  : std::true_type
-{
-};
-
-// Turn the limiter on; returns false if the operator does not provide it.
-template <typename Op>
-bool
-enableCFLimiter(Op& a_op)
-{
-  if constexpr (HasCFLimiter<Op>::value) {
-    a_op.setCFLimiter(true);
-    return true;
-  } else {
-    amrex::ignore_unused(a_op);
-    return false;
-  }
-}
-
-template <typename Op>
-bool
-cfLimiterOn(const Op& a_op)
-{
-  if constexpr (HasCFLimiter<Op>::value) {
-    return a_op.hasCFLimiter();
-  } else {
-    amrex::ignore_unused(a_op);
-    return false;
-  }
-}
-
-// The operator holds the limiter weights, and only these calls change them.
-// Set them from a_sol: the largest that keep the coarse/fine ghost values of
-// a_sol between the coarse value and the first fine value.
+// The operator holds the coarse/fine limiter weights, and only these calls
+// change them. Set them from a_sol: the largest that keep the coarse/fine
+// ghost values of a_sol between the coarse value and the first fine value.
 template <typename Op>
 void
 cfLimiterCompute(Op& a_op, const amrex::Vector<amrex::MultiFab>& a_sol)
 {
-  if constexpr (HasCFLimiter<Op>::value) {
-    if (a_op.hasCFLimiter()) {
-      a_op.computeCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
-    }
-  } else {
-    amrex::ignore_unused(a_op, a_sol);
+  if (a_op.hasCFLimiter()) {
+    a_op.computeCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
   }
 }
 
@@ -86,14 +34,9 @@ template <typename Op>
 amrex::Long
 cfLimiterTighten(Op& a_op, const amrex::Vector<amrex::MultiFab>& a_sol)
 {
-  if constexpr (HasCFLimiter<Op>::value) {
-    if (a_op.hasCFLimiter()) {
-      return a_op.tightenCFLimiter(amrex::GetVecOfConstPtrs(a_sol));
-    }
-  } else {
-    amrex::ignore_unused(a_op, a_sol);
-  }
-  return 0;
+  return a_op.hasCFLimiter()
+           ? a_op.tightenCFLimiter(amrex::GetVecOfConstPtrs(a_sol))
+           : 0;
 }
 } // namespace
 
@@ -140,12 +83,9 @@ DiffusionOp::DiffusionOp(
   // value and the first fine value, which prevents the high-order coarse/fine
   // stencil from driving them negative.
   if (m_cf_limit != 0 && a_bounded_fields) {
-    const bool ok = enableCFLimiter(*m_scal_solve_op) &&
-                    (!m_scal_apply_op || enableCFLimiter(*m_scal_apply_op));
-    if (!ok) {
-      amrex::Abort(
-        "diffusion.cf_limit requires an AMReX with "
-        "MLCellLinOp::setCFLimiter");
+    m_scal_solve_op->setCFLimiter(true);
+    if (m_scal_apply_op) {
+      m_scal_apply_op->setCFLimiter(true);
     }
   }
 }
@@ -240,10 +180,16 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -574,7 +520,7 @@ DiffusionOp::diffuse_scalar(
       // Coarse/fine limiter (diffusion.cf_limit): weights from the initial
       // solution, then tighten them from the solution and re-solve until
       // they bound its ghost values.  getFluxes below uses the final weights.
-      const bool cf_on = cfLimiterOn(*m_scal_solve_op);
+      const bool cf_on = m_scal_solve_op->hasCFLimiter();
       cfLimiterCompute(*m_scal_solve_op, component);
       solve_once();
       bool cf_converged = !cf_on;
@@ -647,10 +593,15 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->arrays();
       auto const& phi_ma = phi[lev].const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], amrex::IntVect(0));
       amrex::ParallelFor(
         phi[lev], amrex::IntVect(0), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           a_phi_ma[box_no](i, j, k, phi_comp + n) =
             phi_ma[box_no](i, j, k, n) * a_rho_ma[box_no](i, j, k);
         });
@@ -732,10 +683,16 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -1023,10 +980,15 @@ DiffusionOp::diffuse_scalar(
       auto const& a_phi_ma = a_phi[lev]->arrays();
       auto const& phi_ma = phi[lev].const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], amrex::IntVect(0));
       amrex::ParallelFor(
         phi[lev], amrex::IntVect(0), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           a_phi_ma[box_no](i, j, k, phi_comp + n) =
             phi_ma[box_no](i, j, k, n) * a_rho_ma[box_no](i, j, k);
         });
@@ -1286,10 +1248,16 @@ DiffusionOp::computeDiffFluxes(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -1453,10 +1421,16 @@ DiffusionOp::computeDiffFluxes(
       auto const& a_phi_ma = a_phi[lev]->const_arrays();
       auto const& a_rho_ma = a_density[lev]->const_arrays();
       auto const& phi_ma = phi[lev].arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(phi[lev], phi[lev].nGrowVect());
       amrex::ParallelFor(
         phi[lev], phi[lev].nGrowVect(), ncomp,
-        [a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
+        [is_covered, a_phi_ma, a_rho_ma, phi_ma, phi_comp] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            phi_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           amrex::Array4<amrex::Real const> a_phi_arr(
             a_phi_ma[box_no], phi_comp);
           phi_ma[box_no](i, j, k, n) =
@@ -1944,15 +1918,11 @@ DiffusionTensorOp::compute_divtau(
           });
       }
       amrex::Gpu::streamSynchronize();
-#if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS) && !defined(AMREX_USE_EB)
       // The scaled face viscosity handles the normal-derivative part; the
       // transpose and bulk (cross) terms need the per-direction factors.
-      // (the operator is an MLEBTensorOp with EB, which has no mapping API;
-      // mesh mapping is rejected at runtime with EB anyway.)
       m_solve_op->setMappingFactors(
         lev, {AMREX_D_DECL(
                &mm->fac_fc(lev, 0), &mm->fac_fc(lev, 1), &mm->fac_fc(lev, 2))});
-#endif
     }
     m_solve_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
     m_solve_op->setLevelBC(lev, &vel[lev]);
@@ -1979,10 +1949,15 @@ DiffusionTensorOp::compute_divtau(
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto const& divtau_ma = a_divtau[lev]->arrays();
       auto const& rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(*a_divtau[lev], amrex::IntVect(0));
       amrex::ParallelFor(
         *a_divtau[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [divtau_ma, rho_ma] AMREX_GPU_DEVICE(
+        [is_covered, divtau_ma, rho_ma] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            return;
+          }
           divtau_ma[box_no](i, j, k, n) /= rho_ma[box_no](i, j, k);
         });
     }
@@ -2032,9 +2007,14 @@ DiffusionTensorOp::diffuse_velocity(
       if (have_extSource) {
         auto const& acoef = a_coeff_scaled[lev].arrays();
         auto const& ext = a_extSource[lev]->const_arrays();
+        const auto is_covered =
+          m_pelelm->coveredBoxes(a_coeff_scaled[lev], amrex::IntVect(0));
         amrex::ParallelFor(
           a_coeff_scaled[lev],
           [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+            if (is_covered[box_no] != 0) {
+              return;
+            }
             acoef[box_no](i, j, k) +=
               a_dt *
               amrex::max(ext[box_no](i, j, k, DENSITY), amrex::Real(0.0));
@@ -2076,7 +2056,7 @@ DiffusionTensorOp::diffuse_velocity(
           });
       }
       amrex::Gpu::streamSynchronize();
-#if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS) && !defined(AMREX_USE_EB)
+#ifndef AMREX_USE_EB
       // The scaled face viscosity handles the normal-derivative part; the
       // transpose and bulk (cross) terms need the per-direction factors.
       m_solve_op->setMappingFactors(
@@ -2112,18 +2092,30 @@ DiffusionTensorOp::diffuse_velocity(
     auto const& vel_ma = a_vel[lev]->const_arrays();
     if (m_pelelm->m_incompressible == 0) {
       auto const& rho_ma = a_density[lev]->const_arrays();
+      const auto is_covered =
+        m_pelelm->coveredBoxes(rhs[lev], amrex::IntVect(0), a_vel[lev]);
       amrex::ParallelFor(
         rhs[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [rhs_ma, vel_ma, rho_ma] AMREX_GPU_DEVICE(
+        [is_covered, rhs_ma, vel_ma, rho_ma] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            rhs_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           rhs_ma[box_no](i, j, k, n) =
             rho_ma[box_no](i, j, k) * vel_ma[box_no](i, j, k, n);
         });
     } else {
+      const auto is_covered =
+        m_pelelm->coveredBoxes(rhs[lev], amrex::IntVect(0), a_vel[lev]);
       amrex::ParallelFor(
         rhs[lev], amrex::IntVect(0), AMREX_SPACEDIM,
-        [rhs_ma, vel_ma, rho = m_pelelm->m_rho] AMREX_GPU_DEVICE(
+        [is_covered, rhs_ma, vel_ma, rho = m_pelelm->m_rho] AMREX_GPU_DEVICE(
           int box_no, int i, int j, int k, int n) noexcept {
+          if (is_covered[box_no] != 0) {
+            rhs_ma[box_no](i, j, k, n) = 0.0;
+            return;
+          }
           rhs_ma[box_no](i, j, k, n) = rho * vel_ma[box_no](i, j, k, n);
         });
     }
@@ -2484,13 +2476,11 @@ DiffusionTensorOp::diffuse_velocity_composite(
 #else
     m_solve_op->setShearViscosity(lev, GetArrOfConstPtrs(beta_ec));
     m_scal_apply_op->setBCoeffs(lev, GetArrOfConstPtrs(bface[lev]));
-#if defined(AMREX_MLTENSOROP_HAS_MAPPING_FACTORS)
     if (mesh_mapping) {
       m_solve_op->setMappingFactors(
         lev, {AMREX_D_DECL(
                &mm->fac_fc(lev, 0), &mm->fac_fc(lev, 1), &mm->fac_fc(lev, 2))});
     }
-#endif
 #endif
   }
   amrex::MLMG mlmg_tensor(*m_solve_op);

@@ -34,7 +34,8 @@ PeleLM::advanceChemistry(
 // cvode.abort_on_failure = 0); with a_check_negY, a cell with a mass fraction
 // below -peleLM.step_reject_negY after the integration counts as failed too
 // (not with the manifold EOS, whose variables are not mass fractions).  Cells
-// covered by a finer level are skipped: the chemistry does not update them.
+// covered by a finer level and fully EB-covered boxes are skipped: the
+// chemistry does not update them (nor does floorSpecies, in the latter).
 // Reports the worst failed cell of each rank; returns the same on all ranks.
 bool
 PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
@@ -50,6 +51,8 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
   const amrex::Real negY = a_check_negY ? m_step_reject_negY : 0.0;
 #endif
   const bool masked = (lev != finest_level);
+  const auto is_covered =
+    coveredBoxes(ldataR_p->functC, amrex::IntVect(0), &ldataNew_p->state);
 
   auto const& fca = ldataR_p->functC.const_arrays();
   auto const& sa = ldataNew_p->state.const_arrays();
@@ -60,7 +63,7 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
     ldataR_p->functC, amrex::IntVect(0),
     [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept
       -> amrex::GpuTuple<amrex::Long> {
-      if (masked && ma[box_no](i, j, k) == 0) {
+      if (is_covered[box_no] != 0 || (masked && ma[box_no](i, j, k) == 0)) {
         return {0};
       }
       bool bad = fca[box_no](i, j, k) < 0.0;
@@ -88,6 +91,9 @@ PeleLM::checkChemistryFailure(int lev, bool a_check_negY)
     amrex::Real w_T = 0.0;
     amrex::IntVect w_iv;
     for (amrex::MFIter mfi(ldataR_p->functC); mfi.isValid(); ++mfi) {
+      if (isCoveredBox(ldataNew_p->state, mfi)) {
+        continue;
+      }
       const amrex::Box& bx = mfi.validbox();
       amrex::FArrayBox fc_h(bx, 1, amrex::The_Pinned_Arena());
       fc_h.copy<amrex::RunOn::Device>(ldataR_p->functC[mfi], bx);
@@ -213,6 +219,10 @@ PeleLM::advanceChemistry(
 #endif
   for (amrex::MFIter mfi(ldataNew_p->state, mfi_info); mfi.isValid(); ++mfi) {
     const amrex::Box& bx = mfi.tilebox();
+    // Fully EB-covered box: no chemistry, the reaction term there is unused
+    if (isCoveredBox(ldataNew_p->state, mfi)) {
+      continue;
+    }
     auto const& rhoY_o = ldataOld_p->state.const_array(mfi, FIRSTSPEC);
     auto const& rhoH_o = ldataOld_p->state.const_array(mfi, RHOH);
     auto const& temp_o = ldataOld_p->state.const_array(mfi, TEMP);
@@ -309,10 +319,14 @@ PeleLM::advanceChemistry(
   auto const& extF_ma = a_extForcing.const_arrays();
   auto const& rhoYdot_ma = ldataR_p->I_R.arrays();
   const amrex::Real dt_inv = 1.0 / a_dt;
+  const auto is_covered = coveredBoxes(ldataNew_p->state, amrex::IntVect(0));
   amrex::ParallelFor(
     ldataNew_p->state, amrex::IntVect(0), NUM_SPECIES,
-    [state_o_ma, state_n_ma, extF_ma, rhoYdot_ma,
+    [is_covered, state_o_ma, state_n_ma, extF_ma, rhoYdot_ma,
      dt_inv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+      if (is_covered[box_no] != 0) {
+        return;
+      }
       amrex::Array4<amrex::Real const> rhoY_o(state_o_ma[box_no], FIRSTSPEC);
       amrex::Array4<amrex::Real const> rhoY_n(state_n_ma[box_no], FIRSTSPEC);
       rhoYdot_ma[box_no](i, j, k, n) =
@@ -322,8 +336,11 @@ PeleLM::advanceChemistry(
 #ifdef PELE_USE_PLASMA
   amrex::ParallelFor(
     ldataNew_p->state,
-    [state_n_ma, state_o_ma, extF_ma, rhoYdot_ma,
+    [is_covered, state_n_ma, state_o_ma, extF_ma, rhoYdot_ma,
      dt_inv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+      if (is_covered[box_no] != 0) {
+        return;
+      }
       amrex::Array4<amrex::Real const> nE_o(state_o_ma[box_no], NE);
       amrex::Array4<amrex::Real const> nE_n(state_n_ma[box_no], NE);
       amrex::Array4<amrex::Real const> FnE(extF_ma[box_no], NUM_SPECIES + 1);
@@ -604,10 +621,15 @@ PeleLM::getScalarReactForce(const std::unique_ptr<AdvanceAdvData>& advData)
     auto const& extF_ma = advData->Forcing[lev].arrays();
     const amrex::Real dtinv = 1.0 / m_dt;
 
+    const auto is_covered =
+      coveredBoxes(advData->Forcing[lev], amrex::IntVect(0));
     amrex::ParallelFor(
       advData->Forcing[lev], amrex::IntVect(0), NUM_SPECIES,
-      [state_o_ma, state_n_ma, extF_ma, react_ma, dtinv] AMREX_GPU_DEVICE(
-        int box_no, int i, int j, int k, int n) noexcept {
+      [is_covered, state_o_ma, state_n_ma, extF_ma, react_ma,
+       dtinv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k, int n) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real const> rhoY_n(state_n_ma[box_no], FIRSTSPEC);
         amrex::Array4<amrex::Real const> rhoY_o(state_o_ma[box_no], FIRSTSPEC);
         extF_ma[box_no](i, j, k, n) =
@@ -616,8 +638,11 @@ PeleLM::getScalarReactForce(const std::unique_ptr<AdvanceAdvData>& advData)
       });
     amrex::ParallelFor(
       advData->Forcing[lev],
-      [state_o_ma, state_n_ma, extF_ma,
+      [is_covered, state_o_ma, state_n_ma, extF_ma,
        dtinv] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real> extF_rhoH(extF_ma[box_no], NUM_SPECIES);
         amrex::Array4<amrex::Real const> rhoH_n(state_n_ma[box_no], RHOH);
         amrex::Array4<amrex::Real const> rhoH_o(state_o_ma[box_no], RHOH);
@@ -638,13 +663,18 @@ PeleLM::getHeatRelease(const int a_lev, amrex::MultiFab* a_HR)
 #ifdef USE_MANIFOLD_EOS
 
   auto const& HRR_ma = a_HR->arrays();
+  const auto is_covered = coveredBoxes(*a_HR, amrex::IntVect(0));
   auto table_idx = get_var_index(
     "HRR", &eos_parms.host_only_parm().manfunc_par->host_parm(), false);
   const int hrr_idx = table_idx;
 
   amrex::ParallelFor(
-    *a_HR, [state_n_ma, leosparm, HRR_ma, hrr_idx] AMREX_GPU_DEVICE(
+    *a_HR, [state_n_ma, leosparm, HRR_ma, hrr_idx, is_covered] AMREX_GPU_DEVICE(
              int box_no, int i, int j, int k) noexcept {
+      if (is_covered[box_no] != 0) {
+        HRR_ma[box_no](i, j, k) = 0.0;
+        return;
+      }
       auto eos = pele::physics::PhysicsType::eos(leosparm);
       amrex::Real rho, rhoinv,
         mani_vars_prim[NUM_SPECIES]; // not the conserved (\rho.Y) but just Y
@@ -661,9 +691,15 @@ PeleLM::getHeatRelease(const int a_lev, amrex::MultiFab* a_HR)
   auto* ldataR_p = getLevelDataReactPtr(a_lev);
   auto const& react_ma = ldataR_p->I_R.const_arrays();
   auto const& HRR_ma = a_HR->arrays();
+  const auto is_covered = coveredBoxes(*a_HR, amrex::IntVect(0));
   amrex::ParallelFor(
-    *a_HR, [state_n_ma, leosparm, HRR_ma, react_ma] AMREX_GPU_DEVICE(
-             int box_no, int i, int j, int k) noexcept {
+    *a_HR,
+    [state_n_ma, leosparm, HRR_ma, react_ma,
+     is_covered] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+      if (is_covered[box_no] != 0) {
+        HRR_ma[box_no](i, j, k) = 0.0;
+        return;
+      }
       HRR_ma[box_no](i, j, k) = getHeatReleaseGivenT(
         state_n_ma[box_no](i, j, k, TEMP), react_ma[box_no], i, j, k, leosparm);
     });

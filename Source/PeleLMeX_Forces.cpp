@@ -84,11 +84,18 @@ PeleLM::getVelForces(
   auto const& ext_ma = m_extSource[lev]->const_arrays();
   auto const& force_ma = a_velForce->arrays();
 
+  const auto is_covered = coveredBoxes(*a_velForce, amrex::IntVect(0));
   amrex::ParallelFor(
     *a_velForce,
-    [state_ma, ext_ma, force_ma, grav, gp0, ps_dir, is_incomp, rho_incomp,
-     pseudo_gravity, dV_control,
+    [is_covered, state_ma, ext_ma, force_ma, grav, gp0, ps_dir, is_incomp,
+     rho_incomp, pseudo_gravity, dV_control,
      a_extRhoExplicit] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) {
+      if (is_covered[box_no] != 0) {
+        for (int n = 0; n < AMREX_SPACEDIM; ++n) {
+          force_ma[box_no](i, j, k, n) = 0.0;
+        }
+        return;
+      }
       amrex::Array4<amrex::Real const> vel(state_ma[box_no], VELX);
       amrex::Array4<amrex::Real const> extmom(ext_ma[box_no], VELX);
       amrex::Array4<amrex::Real const> rho(state_ma[box_no], DENSITY);
@@ -172,8 +179,11 @@ PeleLM::getVelForces(
   } else {
     amrex::ParallelFor(
       *a_velForce, amrex::IntVect(0), AMREX_SPACEDIM,
-      [force_ma, state_ma] AMREX_GPU_DEVICE(
+      [is_covered, force_ma, state_ma] AMREX_GPU_DEVICE(
         int box_no, int i, int j, int k, int n) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         amrex::Array4<amrex::Real const> rho(state_ma[box_no], DENSITY);
         force_ma[box_no](i, j, k, n) /= rho(i, j, k);
       });

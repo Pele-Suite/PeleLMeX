@@ -24,9 +24,14 @@ PeleLM::setThermoPress(const int lev, const TimeStamp a_time)
   auto const& sma = ldata_p->state.arrays();
   auto const* leosparm = eos_parms.device_parm();
 
+  const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
+
   amrex::ParallelFor(
-    ldata_p->state,
-    [sma, leosparm] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+    ldata_p->state, [sma, leosparm, is_covered] AMREX_GPU_DEVICE(
+                      int box_no, int i, int j, int k) noexcept {
+      if (is_covered[box_no] != 0) {
+        return;
+      }
       getPGivenRTY(
         i, j, k, amrex::Array4<amrex::Real const>(sma[box_no], DENSITY),
         amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
@@ -227,9 +232,14 @@ PeleLM::setTemperature(const int lev, const TimeStamp a_time)
   auto const& sma = ldata_p->state.arrays();
   auto const* leosparm = eos_parms.device_parm();
 
+  const auto is_covered = coveredBoxes(ldata_p->state, amrex::IntVect(0));
+
   amrex::ParallelFor(
-    ldata_p->state,
-    [sma, leosparm] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+    ldata_p->state, [sma, leosparm, is_covered] AMREX_GPU_DEVICE(
+                      int box_no, int i, int j, int k) noexcept {
+      if (is_covered[box_no] != 0) {
+        return;
+      }
       getTfromHY(
         i, j, k, amrex::Array4<amrex::Real const>(sma[box_no], DENSITY),
         amrex::Array4<amrex::Real const>(sma[box_no], FIRSTSPEC),
@@ -271,9 +281,14 @@ PeleLM::calc_dPdt(
   const amrex::Real p_amb = m_pNew;
   const auto dt = m_dt;
   const auto dpdt_fac = m_dpdtFactor;
+  const auto is_covered = coveredBoxes(*a_dPdt, amrex::IntVect(0));
   amrex::ParallelFor(
-    *a_dPdt, [dPdtma, sma, p_amb, dt, dpdt_fac] AMREX_GPU_DEVICE(
+    *a_dPdt, [is_covered, dPdtma, sma, p_amb, dt, dpdt_fac] AMREX_GPU_DEVICE(
                int box_no, int i, int j, int k) noexcept {
+      if (is_covered[box_no] != 0) {
+        dPdtma[box_no](i, j, k) = 0.0;
+        return;
+      }
       auto dPdta = dPdtma[box_no];
       auto sa = sma[box_no];
       dPdta(i, j, k) =
@@ -304,11 +319,17 @@ PeleLM::adjustPandDivU(
 
     const auto pOld = m_pOld;
     const auto pNew = m_pNew;
+    // Fully EB-covered boxes: theta = 0 (MFSum gives covered cells no volume)
+    const auto is_covered = coveredBoxes(*ThetaHalft[lev], amrex::IntVect(0));
     amrex::ParallelFor(
       *ThetaHalft[lev],
-      [tma, sma_o, sma_n, pOld, pNew,
-       leosparm] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+      [tma, sma_o, sma_n, pOld, pNew, leosparm,
+       is_covered] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
         auto theta = tma[box_no];
+        if (is_covered[box_no] != 0) {
+          theta(i, j, k) = 0.0;
+          return;
+        }
         const amrex::Real gammaInv_o = getGammaInv(
           i, j, k, amrex::Array4<amrex::Real const>(sma_o[box_no], FIRSTSPEC),
           amrex::Array4<amrex::Real const>(sma_o[box_no], TEMP), leosparm);
@@ -381,9 +402,14 @@ PeleLM::adjustPandDivU(
   for (int lev = 0; lev <= finest_level; ++lev) {
     auto const& tma = ThetaHalft[lev]->arrays();
     auto const& uma = advData->mac_divu[lev].arrays();
+    const auto is_covered = coveredBoxes(*ThetaHalft[lev], amrex::IntVect(0));
     amrex::ParallelFor(
-      *ThetaHalft[lev], [uma, Sbar, Thetabar, divu_vol, tma] AMREX_GPU_DEVICE(
-                          int box_no, int i, int j, int k) noexcept {
+      *ThetaHalft[lev],
+      [is_covered, uma, Sbar, Thetabar, divu_vol,
+       tma] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
+        if (is_covered[box_no] != 0) {
+          return;
+        }
         auto theta = tma[box_no];
         uma[box_no](i, j, k) -=
           (theta(i, j, k) * Sbar / Thetabar -

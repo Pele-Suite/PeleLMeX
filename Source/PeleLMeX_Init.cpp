@@ -27,6 +27,7 @@ PeleLM::MakeNewLevelFromScratch(
   const amrex::BoxArray& ba,
   const amrex::DistributionMapping& dm)
 {
+  clearCoveredBoxesCache();
   BL_PROFILE("PeleLMeX::MakeNewLevelFromScratch()");
 
   if (m_verbose > 0) {
@@ -598,13 +599,13 @@ PeleLM::InitFromGridFile(const amrex::Real time)
 {
   {
     const amrex::BoxArray& ba = MakeBaseGrids();
-    const amrex::DistributionMapping dm(ba);
+    const amrex::DistributionMapping dm = MakeDistributionMap(0, ba);
     MakeNewLevelFromScratch(0, time, ba, dm);
   }
   finest_level = static_cast<int>(m_initial_ba.size());
   for (int lev = 1; lev <= finest_level; ++lev) {
     const amrex::BoxArray ba = m_initial_ba[lev - 1];
-    amrex::DistributionMapping dm(ba);
+    const amrex::DistributionMapping dm = MakeDistributionMap(lev, ba);
     MakeNewLevelFromScratch(lev, time, ba, dm);
   }
 }

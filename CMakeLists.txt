@@ -84,7 +84,17 @@ set(SUNDIALS_SUBMOD_LOCATION "${CMAKE_SOURCE_DIR}/Submodules/PelePhysics/Submodu
 include(SetSundialsOptions)
 #BUILD_TESTING is an old CMake keyword so don't clear it in sundials configure
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+# SUNDIALS 7.9 deprecates its work-space functions (N_VSpace, ...) but still
+# calls them in its own sources: silence those deprecation warnings in
+# SUNDIALS only, so that PeleLMeX's and PelePhysics' own uses of deprecated
+# SUNDIALS functions still warn. The subdirectory copies the directory's
+# compile options at add_subdirectory, so restore them after.
+get_directory_property(_pele_compile_options COMPILE_OPTIONS)
+if(NOT MSVC)
+  add_compile_options(-Wno-deprecated-declarations)
+endif()
 add_subdirectory(${SUNDIALS_SUBMOD_LOCATION})
+set_directory_properties(PROPERTIES COMPILE_OPTIONS "${_pele_compile_options}")
 
 ########################### PeleLMeX ##################################
 if(PELE_ENABLE_MPI)
