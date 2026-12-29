@@ -487,6 +487,15 @@ else()
     # refined box (EB, AMR) Y(CH4) undershoots to -1e-6 in 10 steps, with
     # or without recycling.
     pele_add_case(NAME eb_bfs_recycle_amr EXE_DIR EB_BackwardStepFlame)
+    # Full mode, with a level at the inflow face created by the first regrid:
+    # without a recycling slab for it before the first boundary fill its
+    # inflow is zero, and the bulk flux controller aborts
+    pele_add_case(NAME eb_bfs_recycle_full_newlevel EXE_DIR EB_BackwardStepFlame
+                  INPUT eb_bfs_recycle_amr.inp
+                  OPTIONS peleLM.recycling_mode=full peleLM.inlet_plane_position=0.0
+                  peleLM.refine_EB_max_level=0 amr.n_error_buf=0
+                  amr.tagbox.start_time=1.0e-12
+                  "amr.tagbox.in_box_lo=-0.01 0.0" "amr.tagbox.in_box_hi=-0.002 0.01")
     pele_add_case(NAME eb-odeqty-${PELE_DIM}d EXE_DIR EB_ODEQty CHECKS bounds)
   else()
     # 3D EB: the enclosed vortex reaches all but 13 of the lines
