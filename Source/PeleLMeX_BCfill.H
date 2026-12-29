@@ -394,6 +394,19 @@ struct PeleLMCCFillExtDirState
   {
   }
 
+  // The same fill for a patch with no velocity preloaded in its ghost cells,
+  // such as AMReX's temporary coarse patch, whose domain boundary it sets to
+  // NaN: only the mean from bcnormal applies.  State inflow is unaffected, as
+  // it samples its file rather than the ghost cells.
+  [[nodiscard]] PeleLMCCFillExtDirState withoutPreload() const
+  {
+    PeleLMCCFillExtDirState f(*this);
+    f.m_do_turbInflow = 0;
+    f.m_do_inlet_from_plane = 0;
+    f.m_recycling_full = 0;
+    return f;
+  }
+
   AMREX_GPU_DEVICE
   void operator()(
     const amrex::IntVect& iv,
@@ -459,9 +472,7 @@ struct PeleLMCCFillExtDirState
     // If using TurbInflow or inlet_from_plane, pass in the sampled data.
     // User can overwrite or increment, as needed. In full recycling
     // mode the pre-loaded value is the complete inflow velocity and is
-    // kept regardless of what bcnormal does to it. Functors filling a patch
-    // with nothing preloaded (AMReX's temporary coarse patch, whose domain
-    // boundary it sets to NaN) are built with these flags off.
+    // kept regardless of what bcnormal does to it.
     bool keep_recycled[NVAR] = {false};
     // Only pre-load the sampled velocity on a face where every velocity
     // component is ext_dir (an inflow face). On a slip wall only the normal

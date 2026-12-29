@@ -1553,11 +1553,14 @@ public:
   void reportTurbInflowMaps();
   void reportTurbInflowResolution();
 
-  // Zero the velocity in the ghost cells beyond a recycling inflow face,
-  // transverse corners included, so that everything PeleLMCCFillExtDirState
-  // reads there as preloaded data is defined.  No-op without recycling.
-  void zeroRecyclingInflowGhostVel(
-    amrex::MultiFab& a_vel, const int vel_comp, const int lev);
+  // Preload the inflow velocity that PeleLMCCFillExtDirState reads from the
+  // ghost cells: synthetic turbulence and/or the recycled plane, zero where
+  // neither gives a value.
+  void preloadInflowVel(
+    amrex::MultiFab& a_vel,
+    const int vel_comp,
+    const int lev,
+    const amrex::Real a_time);
 
   void fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev);
 
