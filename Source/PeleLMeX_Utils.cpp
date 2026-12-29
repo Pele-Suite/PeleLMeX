@@ -883,6 +883,7 @@ PeleLM::floorSpecies(const TimeStamp a_time)
           h_cgs * 1.0e-4 * sma[box_no](i, j, k, DENSITY);
       });
   }
+  amrex::Gpu::streamSynchronize();
 }
 
 void
