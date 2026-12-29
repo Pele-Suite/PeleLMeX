@@ -152,8 +152,8 @@ PeleLM::implicitNonLinearSolve(
   // Get cell-centered charged species transport coefficients
   calcEFTransport(AmrNewTime);
 
-  // Face-centered electron mobility and diffusivity: they are fixed for the
-  // whole solve, so compute them once instead of in every residual
+  // Face-centered electron mobility (residuals) and diffusivity
+  // (preconditioner), fixed for the whole solve
   {
     auto bcRecnE = fetchBCRecArray(NE, 1);
     constexpr int doZeroVisc = 0;

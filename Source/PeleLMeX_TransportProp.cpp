@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <PeleLMeX.H>
 #include <PeleLMeX_K.H>
 #include <pelelmex_prob.H>
@@ -347,32 +346,8 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
 #endif
       });
 
-    // Mixture cp for the unity-Lewis auxiliaries, computed once if any
+    // Mixture cp for the unity-Lewis auxiliaries, set by the first of them
     amrex::MultiFab cp_cc;
-    if (
-      std::any_of(
-        m_aux_Schmidt.begin(), m_aux_Schmidt.begin() + m_nAux,
-        [](amrex::Real sc) { return sc <= 0; })) {
-      cp_cc.define(
-        ldata_p->state.boxArray(), ldata_p->state.DistributionMap(), 1,
-        ldata_p->diff_cc.nGrow(), amrex::MFInfo(), ldata_p->state.Factory());
-      auto const& state_arr = ldata_p->state.const_arrays();
-      auto const& cp_arr = cp_cc.arrays();
-      amrex::ParallelFor(
-        ldata_p->diff_aux_cc, ldata_p->diff_aux_cc.nGrowVect(),
-        [state_arr, cp_arr, leosparm, is_covered] AMREX_GPU_DEVICE(
-          int box_no, int i, int j, int k) noexcept {
-          if (is_covered[box_no] != 0) {
-            return; // not read: diff_aux is zeroed there
-          }
-          getCpmixGivenRYT(
-            i, j, k,
-            amrex::Array4<amrex::Real const>(state_arr[box_no], DENSITY),
-            amrex::Array4<amrex::Real const>(state_arr[box_no], FIRSTSPEC),
-            amrex::Array4<amrex::Real const>(state_arr[box_no], TEMP),
-            amrex::Array4<amrex::Real>(cp_arr[box_no]), leosparm);
-        });
-    }
     // Fill the diff_aux MF with specified Schmidt number, or assuming unity
     // Lewis number (lambda / cp) when the Schmidt number is <= 0
     for (int n = 0; n < m_nAux; ++n) {
@@ -389,6 +364,28 @@ PeleLM::calcDiffusivity(const TimeStamp a_time)
               diff_arr[box_no](i, j, k, NUM_SPECIES + 1) * inv_sc;
           });
       } else {
+        if (!cp_cc.ok()) {
+          cp_cc.define(
+            ldata_p->state.boxArray(), ldata_p->state.DistributionMap(), 1,
+            ldata_p->diff_cc.nGrow(), amrex::MFInfo(),
+            ldata_p->state.Factory());
+          auto const& state_arr = ldata_p->state.const_arrays();
+          auto const& cp_arr = cp_cc.arrays();
+          amrex::ParallelFor(
+            ldata_p->diff_aux_cc, ldata_p->diff_aux_cc.nGrowVect(),
+            [state_arr, cp_arr, leosparm, is_covered] AMREX_GPU_DEVICE(
+              int box_no, int i, int j, int k) noexcept {
+              if (is_covered[box_no] != 0) {
+                return; // not read: diff_aux is zeroed there
+              }
+              getCpmixGivenRYT(
+                i, j, k,
+                amrex::Array4<amrex::Real const>(state_arr[box_no], DENSITY),
+                amrex::Array4<amrex::Real const>(state_arr[box_no], FIRSTSPEC),
+                amrex::Array4<amrex::Real const>(state_arr[box_no], TEMP),
+                amrex::Array4<amrex::Real>(cp_arr[box_no]), leosparm);
+            });
+        }
         auto const& cp_arr = cp_cc.const_arrays();
         amrex::ParallelFor(
           ldata_p->diff_aux_cc, ldata_p->diff_aux_cc.nGrowVect(),

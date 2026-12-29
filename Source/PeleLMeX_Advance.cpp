@@ -84,7 +84,8 @@ PeleLM::Advance(const int is_initIter)
   std::unique_ptr<AdvanceAdvData> advData;
   advData = std::make_unique<AdvanceAdvData>(
     finest_level, grids, dmap, m_factory, m_incompressible, m_nAux, m_nGrowAdv,
-    m_nGrowMAC, (m_nSDCmax > 1) && !m_ext_sources_SDC);
+    m_nGrowMAC,
+    (m_incompressible == 0) && (m_nSDCmax > 1) && !m_ext_sources_SDC);
 
   for (int lev = 0; lev <= finest_level; ++lev) {
     m_extSource[lev]->setVal(0.);
@@ -262,6 +263,9 @@ PeleLM::Advance(const int is_initIter)
         diffData,
         m_ext_sources_SDC ? GetVecOfConstPtrs(diffData->extSrc_np1)
                           : GetVecOfConstPtrs(m_extSource));
+    } else {
+      // calcDivU sets the viscosity of the final state with the diffusivity
+      calcViscosity(AmrNewTime);
     }
   }
   //----------------------------------------------------------------
@@ -272,12 +276,6 @@ PeleLM::Advance(const int is_initIter)
   amrex::Real VelAdvStart = 0.0;
   if (m_verbose > 1) {
     VelAdvStart = amrex::ParallelDescriptor::second();
-  }
-  // Re-evaluate viscosity only if scalar updated. With divu, the
-  // calcDiffusivity(AmrNewTime) in calcDivU (computeDiffusionTerm = 1) has
-  // just set it from the post-SDC state.
-  if (m_incompressible == 0 && m_has_divu == 0) {
-    calcViscosity(AmrNewTime);
   }
 
   // Compute t^{n+1/2} velocity advection term
@@ -434,30 +432,19 @@ PeleLM::oneSDC(
   // updated in them) it is done once and restored afterwards, as
   // macProject overwrites umac.
   const bool keepPrediction = !advData->umac_pred.empty();
+  if (sdcIter == 1 || !keepPrediction) {
+    predictVelocity(advData);
+  }
   if (keepPrediction && sdcIter == m_nSDCmax) {
-    // Last use: take the kept prediction instead of copying it, which also
-    // frees its memory. The kernels using the old umac must be done first.
+    // Last use: move instead of copying, which frees the old umac, so the
+    // kernels using it must be done
     amrex::Gpu::streamSynchronize();
     advData->umac = std::move(advData->umac_pred);
-    advData->umac_pred.clear();
-  } else if (keepPrediction && sdcIter > 1) {
+  } else if (keepPrediction) {
+    auto& dst = (sdcIter == 1) ? advData->umac_pred : advData->umac;
+    const auto& src = (sdcIter == 1) ? advData->umac : advData->umac_pred;
     for (int lev = 0; lev <= finest_level; ++lev) {
-      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        amrex::MultiFab::Copy(
-          advData->umac[lev][idim], advData->umac_pred[lev][idim], 0, 0, 1,
-          advData->umac_pred[lev][idim].nGrowVect());
-      }
-    }
-  } else {
-    predictVelocity(advData);
-    if (keepPrediction) {
-      for (int lev = 0; lev <= finest_level; ++lev) {
-        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-          amrex::MultiFab::Copy(
-            advData->umac_pred[lev][idim], advData->umac[lev][idim], 0, 0, 1,
-            advData->umac[lev][idim].nGrowVect());
-        }
-      }
+      amrex::LocalCopy(dst[lev], src[lev], 0, 0, 1, src[lev][0].nGrowVect());
     }
   }
 
@@ -468,9 +455,7 @@ PeleLM::oneSDC(
   addChiIncrement(sdcIter, AmrNewTime, advData);
 
   // MAC projection
-  // t^n density: the coefficients only change in the first iteration
-  macProject(
-    AmrOldTime, advData, GetVecOfPtrs(advData->mac_divu), sdcIter == 1);
+  macProject(AmrOldTime, advData, GetVecOfPtrs(advData->mac_divu));
   if (m_debug_divu_mismatch != 0) {
     for (int lev = 0; lev <= finest_level; ++lev) {
       checkMACDivuMismatch(

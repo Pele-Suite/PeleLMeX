@@ -304,21 +304,14 @@ void
 PeleLM::macProject(
   const TimeStamp a_time,
   const std::unique_ptr<AdvanceAdvData>& advData,
-  const amrex::Vector<amrex::MultiFab*>& a_divu,
-  const bool a_updateBeta)
+  const amrex::Vector<amrex::MultiFab*>& a_divu)
 {
   BL_PROFILE("PeleLMeX::macProject()");
 
   const int has_divu = static_cast<int>(!a_divu.empty());
-  const bool setBeta = a_updateBeta || macproj->needInitialization();
-  // Kept coefficients must have been built for the same density and dt
-  const amrex::Real betaTime = getTime(0, a_time);
-  if (setBeta) {
-    m_macBetaTime = betaTime;
-    m_macBetaDt = m_dt;
-  } else {
-    AMREX_ALWAYS_ASSERT(betaTime == m_macBetaTime && m_dt == m_macBetaDt);
-  }
+  // The coefficients do not change over the SDC iterations of a step
+  const bool setBeta = !advData->macBetaSet || macproj->needInitialization();
+  advData->macBetaSet = true;
 
   // Get face rho inv
   auto bcRec = fetchBCRecArray(DENSITY, 1);
@@ -347,20 +340,7 @@ PeleLM::macProject(
       }
       // Mesh mapping: beta_i = (dt/2) . J / (fac_i^2 . rho) on face i (see
       // the umac scaling below)
-      if (m_mesh_mapping) {
-        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-          const auto& fac_ma = m_mesh_map->fac_fc(lev, idim).const_arrays();
-          const auto& detJ_ma = m_mesh_map->detJ_fc(lev, idim).const_arrays();
-          const auto& rhoinv_ma = rho_inv[lev][idim].arrays();
-          const int nc = idim;
-          amrex::ParallelFor(
-            rho_inv[lev][idim],
-            [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-              const amrex::Real f = fac_ma[box_no](i, j, k, nc);
-              rhoinv_ma[box_no](i, j, k) *= detJ_ma[box_no](i, j, k) / (f * f);
-            });
-        }
-      }
+      scaleFaceDiffusivityMapped(lev, rho_inv[lev]);
     }
   }
 
@@ -439,6 +419,11 @@ PeleLM::macProject(
 #endif
   } else if (setBeta) {
     macproj->updateBeta(GetVecOfArrOfConstPtrs(rho_inv));
+  }
+  if (setBeta) {
+    // The projector has its own copy: free this one before the solve
+    amrex::Gpu::streamSynchronize();
+    rho_inv.clear();
   }
 
   // Closed chamber: the MacProjector forms div(umac) - rhs; check that the

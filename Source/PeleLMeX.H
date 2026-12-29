@@ -350,6 +350,7 @@ public:
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
       umac_pred; // Predicted (unprojected) umac, kept over the SDC iterations
                  // (empty unless a_keepPrediction)
+    bool macBetaSet = false; // MAC projector coefficients built for this step
     amrex::Vector<amrex::MultiFab> AofS; // Scalar advection term at t^(n+1/2)
     amrex::Vector<amrex::MultiFab>
       AofS_aux; // Scalar advection term for auxiliaries at t^(n+1/2)
@@ -712,14 +713,13 @@ public:
    * \param a_time time stamp to access the density used in the projection
    * \param advData container for the face-centered velocities umac
    * \param a_divu velocity divergence constraint (can be empty)
-   * \param a_updateBeta false to keep the projector's coefficients from the
-   * previous call (same density and dt)
+   * The projector's coefficients (t^n density and dt) are built by the first
+   * call with a given advData and kept in the next ones
    */
   void macProject(
     const PeleLM::TimeStamp a_time,
     const std::unique_ptr<AdvanceAdvData>& advData,
-    const amrex::Vector<amrex::MultiFab*>& a_divu,
-    const bool a_updateBeta = true);
+    const amrex::Vector<amrex::MultiFab*>& a_divu);
 
   /**
    * \brief Fill the projected face velocities ghost faces, ensuring
@@ -1861,7 +1861,7 @@ public:
 
   // Derived variable evaluation. a_state optionally supplies an already
   // filled state (m_nGrowState ghosts) so several derives can share one
-  // fillpatch.
+  // fillpatch (not used if a_name is a state variable).
   std::unique_ptr<amrex::MultiFab> derive(
     const std::string& a_name,
     const amrex::Real a_time,
@@ -2929,9 +2929,6 @@ public:
   std::map<int, std::unique_ptr<DiffusionOp>> m_mcdiffusion_op;
   std::unique_ptr<DiffusionTensorOp> m_diffusionTensor_op;
   std::unique_ptr<Hydro::MacProjector> macproj;
-  // Time and dt the MAC projector coefficients were last built for
-  amrex::Real m_macBetaTime{-1.0};
-  amrex::Real m_macBetaDt{-1.0};
   int m_macProjNeedReset{0};
   int m_macProjOldSize{0};
   // The nodal projector is kept across projections with
