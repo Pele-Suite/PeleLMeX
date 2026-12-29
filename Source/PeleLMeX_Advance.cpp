@@ -103,11 +103,13 @@ PeleLM::Advance(const int is_initIter)
   m_warned_clipped_recycle_avg_window_this_step = false;
 
   // Full-mode recycling needs a valid slab before the first BC fill of the
-  // step; on fresh start or restart, seed it from the current state (the
-  // full-velocity sample requires no history, unlike the running mean).
+  // step; on fresh start or restart, and after a regrid, seed it from the
+  // current state (the full-velocity sample requires no history, unlike the
+  // running mean). A level the regrid created has no slab yet, and its inflow
+  // would be zero.
   if (
     m_use_inlet_from_plane != 0 && m_recycling_mode == RecyclingMode::Full &&
-    !m_inlet_recycling.initialized) {
+    (!m_inlet_recycling.initialized || m_recycling_needs_rebuild)) {
     updateRecyclingPlaneSnapshot();
   }
 

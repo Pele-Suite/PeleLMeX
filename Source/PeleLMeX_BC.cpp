@@ -465,62 +465,19 @@ PeleLM::fillpatch_state(
 
   const int nCompState = (m_incompressible) != 0 ? AMREX_SPACEDIM : NVAR;
 
-  if (m_use_inlet_from_plane != 0) {
-    const auto bcrec = fetchBCRecArray(XVEL, XVEL + AMREX_SPACEDIM);
-    const auto domain = geom[lev].Domain();
-    const int idir = m_inlet_plane_dir;
-    auto face_is_recycling_inflow = [=](int is_hi) -> bool {
-      for (int n = 0; n < AMREX_SPACEDIM; ++n) {
-        const auto& vbc = bcrec[n];
-        const int bctype = (is_hi != 0) ? vbc.hi(idir) : vbc.lo(idir);
-        if (bctype != amrex::BCType::ext_dir) {
-          return false;
-        }
-      }
-      return true;
-    };
-    const bool zero_lo = face_is_recycling_inflow(0);
-    const bool zero_hi = face_is_recycling_inflow(1);
-    if (zero_lo || zero_hi) {
+  preloadInflowVel(a_state, VELX, lev, a_time);
 
-#ifdef AMREX_USE_OMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
-#endif
-      for (amrex::MFIter mfi(a_state); mfi.isValid(); ++mfi) {
-        const amrex::Box& vbx = mfi.validbox();
-        const amrex::Box& gbx = mfi.fabbox();
-        if (zero_lo && vbx.smallEnd(idir) == domain.smallEnd(idir)) {
-          amrex::Box lobx = gbx;
-          lobx.setBig(idir, vbx.smallEnd(idir) - 1);
-          if (lobx.ok()) {
-            a_state[mfi].setVal<amrex::RunOn::Device>(
-              0.0, lobx, VELX, AMREX_SPACEDIM);
-          }
-        }
-        if (zero_hi && vbx.bigEnd(idir) == domain.bigEnd(idir)) {
-          amrex::Box hibx = gbx;
-          hibx.setSmall(idir, vbx.bigEnd(idir) + 1);
-          if (hibx.ok()) {
-            a_state[mfi].setVal<amrex::RunOn::Device>(
-              0.0, hibx, VELX, AMREX_SPACEDIM);
-          }
-        }
-      }
-    }
-  }
-
-  fillTurbInflow(a_state, VELX, lev, a_time);
-
-  if (m_use_inlet_from_plane != 0) {
-    fillFromRecyclingPlane(a_state, 0, lev);
-  }
-
-  const StateFill fill(
-    PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-      lprobparm, lpmfdata, m_nAux,
-      static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
-      m_inlet_plane_dir, recycFull, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
+  const PeleLMCCFillExtDirState<ProblemSpecificFunctions> ext_dir{
+    lprobparm,
+    lpmfdata,
+    m_nAux,
+    static_cast<int>(turb_inflow->is_initialized()),
+    m_use_inlet_from_plane,
+    m_inlet_plane_dir,
+    recycFull,
+    m_map_eval};
+  const auto sid = prepareStateInflow(a_time);
+  const StateFill fill(ext_dir, sid, turb_inflow.get(), &state_inflow->map_h);
   if (lev == 0) {
     amrex::PhysBCFunct<StateFill> bndry_func(
       geom[lev], fetchBCRecArray(0, nCompState), fill);
@@ -536,8 +493,11 @@ PeleLM::fillpatch_state(
     // to the legacy interpolator when mesh mapping is off or unavailable.
     auto* mapper = getInterpolator(1, lev - 1);
 
+    // For AMReX's temporary coarse patch
+    const StateFill crse_fill(
+      ext_dir.withoutPreload(), sid, turb_inflow.get(), &state_inflow->map_h);
     amrex::PhysBCFunct<StateFill> crse_bndry_func(
-      geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
+      geom[lev - 1], fetchBCRecArray(0, nCompState), crse_fill);
     amrex::PhysBCFunct<StateFill> fine_bndry_func(
       geom[lev], fetchBCRecArray(0, nCompState), fill);
     FillPatchTwoLevels(
@@ -1014,11 +974,7 @@ PeleLM::fillcoarsepatch_state(
 
   const int nCompState = (m_incompressible) != 0 ? AMREX_SPACEDIM : NVAR;
 
-  fillTurbInflow(a_state, VELX, lev, a_time);
-
-  if (m_use_inlet_from_plane != 0) {
-    fillFromRecyclingPlane(a_state, 0, lev);
-  }
+  preloadInflowVel(a_state, VELX, lev, a_time);
 
   // Whole-state coarse->fine fill: request the mapping-aware interpolator
   // for the lev-1 -> lev pair (engages only with cell-conservative regrid
@@ -1027,14 +983,22 @@ PeleLM::fillcoarsepatch_state(
   // MakeNewLevelFromCoarse / RemakeLevel.
   auto* mapper = getInterpolator(m_regrid_interp_method, lev - 1);
 
-  const StateFill fill(
-    PeleLMCCFillExtDirState<ProblemSpecificFunctions>{
-      lprobparm, lpmfdata, m_nAux,
-      static_cast<int>(turb_inflow->is_initialized()), m_use_inlet_from_plane,
-      m_inlet_plane_dir, recycFull, m_map_eval},
-    prepareStateInflow(a_time), turb_inflow.get(), &state_inflow->map_h);
+  const PeleLMCCFillExtDirState<ProblemSpecificFunctions> ext_dir{
+    lprobparm,
+    lpmfdata,
+    m_nAux,
+    static_cast<int>(turb_inflow->is_initialized()),
+    m_use_inlet_from_plane,
+    m_inlet_plane_dir,
+    recycFull,
+    m_map_eval};
+  const auto sid = prepareStateInflow(a_time);
+  const StateFill fill(ext_dir, sid, turb_inflow.get(), &state_inflow->map_h);
+  // For AMReX's temporary coarse patch
+  const StateFill crse_fill(
+    ext_dir.withoutPreload(), sid, turb_inflow.get(), &state_inflow->map_h);
   amrex::PhysBCFunct<StateFill> crse_bndry_func(
-    geom[lev - 1], fetchBCRecArray(0, nCompState), fill);
+    geom[lev - 1], fetchBCRecArray(0, nCompState), crse_fill);
   amrex::PhysBCFunct<StateFill> fine_bndry_func(
     geom[lev], fetchBCRecArray(0, nCompState), fill);
   InterpFromCoarseLevel(
@@ -1172,11 +1136,7 @@ PeleLM::setInflowBoundaryVel(
 
   const amrex::Real time = getTime(lev, a_time);
 
-  fillTurbInflow(a_vel, 0, lev, time);
-
-  if (m_use_inlet_from_plane != 0) {
-    fillFromRecyclingPlane(a_vel, 0, lev);
-  }
+  preloadInflowVel(a_vel, 0, lev, time);
 
   // Create a dummy BCRec from Velocity BCRec keeping only Inflow and set the
   // other to bogus
@@ -1361,6 +1321,45 @@ PeleLM::prepareStateInflow(const amrex::Real a_time)
   AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
     sid.p_amb > 0.0, "state inflow: ambient pressure not set yet");
   return sid;
+}
+
+void
+PeleLM::preloadInflowVel(
+  amrex::MultiFab& a_vel,
+  const int vel_comp,
+  const int lev,
+  const amrex::Real a_time)
+{
+  // Recycling fills only the cells its sample covers: zero everything beyond
+  // its inflow faces first, transverse corners included.  Not later, as that
+  // would wipe the turbulence.
+  if (m_use_inlet_from_plane != 0 && a_vel.nGrow() > 0) {
+    const auto velBCRec = fetchBCRecArray(VELX, AMREX_SPACEDIM);
+    const amrex::Box& domain = geom[lev].Domain();
+    const int idir = m_inlet_plane_dir;
+    const amrex::IntVect& ng = a_vel.nGrowVect();
+    // An inflow face has every velocity component ext_dir
+    bool zero_lo = true;
+    bool zero_hi = true;
+    for (const auto& bc : velBCRec) {
+      zero_lo = zero_lo && bc.lo(idir) == amrex::BCType::ext_dir;
+      zero_hi = zero_hi && bc.hi(idir) == amrex::BCType::ext_dir;
+    }
+    if (zero_lo) {
+      amrex::Box bndryBox = amrex::grow(domain, ng);
+      bndryBox.setBig(idir, domain.smallEnd(idir) - 1);
+      a_vel.setVal(0.0, bndryBox, vel_comp, AMREX_SPACEDIM, ng);
+    }
+    if (zero_hi) {
+      amrex::Box bndryBox = amrex::grow(domain, ng);
+      bndryBox.setSmall(idir, domain.bigEnd(idir) + 1);
+      a_vel.setVal(0.0, bndryBox, vel_comp, AMREX_SPACEDIM, ng);
+    }
+  }
+
+  fillTurbInflow(a_vel, vel_comp, lev, a_time);
+
+  fillFromRecyclingPlane(a_vel, vel_comp, lev);
 }
 
 void
@@ -2293,10 +2292,9 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
 
     amrex::MultiFab& fluct = *m_inlet_recycling.fluct_src[lev];
 
-    // Fill nGrowDest grow-cell layers on one side of the domain in planeDir.
-    // Strategy: one ParallelCopy populates only the innermost grow layer;
-    // the remaining (nGrowDest - 1) layers are filled by purely local
-    // FArrayBox self-copies inside each a_vel FAB that abuts the boundary.
+    // Fill the grow cells on one side of the domain in planeDir: one
+    // ParallelCopy for the innermost layer, then local copies into the deeper
+    // ones.
     auto fill_side = [&](amrex::Orientation::Side side) {
       const bool is_lo = (side == amrex::Orientation::low);
 
@@ -2339,22 +2337,21 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
         shifted_fluct, 0, vel_comp, AMREX_SPACEDIM, 0, nGrowDest);
 
       // (3) Locally replicate the now-filled innermost layer into the deeper
-      //     (nGrowDest - 1) layers, only for a_vel FABs whose valid region
-      //     touches this domain face. No MPI.
+      //     layers of the a_vel FABs that extend beyond this domain face.
+      //     No MPI.
       if (nGrowDest > 1) {
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
         for (amrex::MFIter mfi(a_vel); mfi.isValid(); ++mfi) {
           const amrex::Box& valid = mfi.validbox();
-          const bool abuts =
-            is_lo ? (valid.smallEnd(planeDir) == domain.smallEnd(planeDir))
-                  : (valid.bigEnd(planeDir) == domain.bigEnd(planeDir));
-          if (!abuts) {
-            continue;
-          }
-
           amrex::FArrayBox& fab = a_vel[mfi];
+
+          // Number of layers this FAB has beyond the face: nGrowDest if its
+          // valid region touches it, fewer if it starts inside
+          const int nlayers =
+            is_lo ? domain.smallEnd(planeDir) - fab.box().smallEnd(planeDir)
+                  : fab.box().bigEnd(planeDir) - domain.bigEnd(planeDir);
 
           // Source slice: the freshly-filled innermost grow layer, with the
           // FAB's valid transverse extent (which is the extent ParallelCopy
@@ -2363,7 +2360,7 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
           src_slice.setSmall(planeDir, innermost_target);
           src_slice.setBig(planeDir, innermost_target);
 
-          for (int g = 2; g <= nGrowDest; ++g) {
+          for (int g = 2; g <= nlayers; ++g) {
             const int target = innermost_target + step * (g - 1);
             amrex::Box dst_slice = src_slice;
             dst_slice.setSmall(planeDir, target);

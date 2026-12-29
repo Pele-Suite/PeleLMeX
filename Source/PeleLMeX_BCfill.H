@@ -394,6 +394,19 @@ struct PeleLMCCFillExtDirState
   {
   }
 
+  // The same fill for a patch with no velocity preloaded in its ghost cells,
+  // such as AMReX's temporary coarse patch, whose domain boundary it sets to
+  // NaN: only the mean from bcnormal applies.  State inflow is unaffected, as
+  // it samples its file rather than the ghost cells.
+  [[nodiscard]] PeleLMCCFillExtDirState withoutPreload() const
+  {
+    PeleLMCCFillExtDirState f(*this);
+    f.m_do_turbInflow = 0;
+    f.m_do_inlet_from_plane = 0;
+    f.m_recycling_full = 0;
+    return f;
+  }
+
   AMREX_GPU_DEVICE
   void operator()(
     const amrex::IntVect& iv,
@@ -477,15 +490,10 @@ struct PeleLMCCFillExtDirState
         if (bcr[n].data()[bcidx] != amrex::BCType::ext_dir) {
           continue;
         }
-        if (!isnan(state(iv, VELX + n))) { // During fillcoarsepatch, get here
-                                           // with nan. TODO: find a better fix
-          s_ext[VELX + n] = state(iv, VELX + n);
-          keep_recycled[n] = (m_recycling_full != 0) &&
-                             (m_do_inlet_from_plane != 0) &&
-                             (idir == m_inlet_from_plane_dir);
-        } else {
-          s_ext[VELX + n] = 0;
-        }
+        s_ext[VELX + n] = state(iv, VELX + n);
+        keep_recycled[n] = (m_recycling_full != 0) &&
+                           (m_do_inlet_from_plane != 0) &&
+                           (idir == m_inlet_from_plane_dir);
       }
     }
 
@@ -794,96 +802,6 @@ struct PeleLMCCFillExtDirDens
         applyStateInflow(m_state_inflow, iv, geom, m_map_eval, idir, -1, s_ext);
 
         state(iv, dcomp) = s_ext[DENSITY];
-      }
-    }
-  }
-};
-
-template <typename T>
-struct PeleLMCCFillExtDirRhoH
-{
-
-  ProbParm const* lprobparm;
-  pele::physics::PMF::PmfData::DataContainer const* lpmfdata;
-  const int m_nAux;
-  MeshMapEvaluator m_map_eval{};
-
-  AMREX_GPU_HOST
-  constexpr PeleLMCCFillExtDirRhoH(
-    ProbParm const* a_prob_parm,
-    pele::physics::PMF::PmfData::DataContainer const* a_pmf_data,
-    int a_nAux,
-    const MeshMapEvaluator& a_map_eval = MeshMapEvaluator{})
-    : lprobparm(a_prob_parm),
-      lpmfdata(a_pmf_data),
-      m_nAux(a_nAux),
-      m_map_eval(a_map_eval)
-  {
-  }
-
-  AMREX_GPU_DEVICE
-  void operator()(
-    const amrex::IntVect& iv,
-    amrex::Array4<amrex::Real> const& rhoH,
-    const int /*dcomp*/,
-    const int /*numcomp*/,
-    amrex::GeometryData const& geom,
-    const amrex::Real time,
-    const amrex::BCRec* bcr,
-    const int /*bcomp*/,
-    const int /*orig_comp*/) const
-  {
-
-    // Get geometry data
-    const int* domlo = geom.Domain().loVect();
-    const int* domhi = geom.Domain().hiVect();
-
-    // Get a 3D version of iv to access first cell in domain
-    auto iv_3d = amrex::IntVectND<3>(0);
-    AMREX_D_TERM(iv_3d[0] = iv[0];, iv_3d[1] = iv[1];, iv_3d[2] = iv[2];);
-
-    // Get the first species component BC
-    const int* bc = bcr->data();
-
-    // bcnormal handles all the state components at once
-    amrex::Real s_ext[NVAR] = {0.0};
-
-    for (int idir = 0; idir < AMREX_SPACEDIM; ++idir) {
-      // Low
-      if ((bc[idir] == amrex::BCType::ext_dir) and (iv[idir] < domlo[idir])) {
-
-        amrex::Real x[AMREX_SPACEDIM];
-        pelelm_bc_face_x(iv, idir, 1, geom, m_map_eval, x);
-
-        // Get the state on the first cell in the domain
-        auto iv_in = iv_3d;
-        iv_in[idir] = iv_in[idir] + 1;
-        const auto s_in = rhoH.cellData(iv_in[0], iv_in[1], iv_in[2]);
-
-        // bcnormal() is defined in pelelmex_prob.H in problem directory in
-        // /Exec
-        T::bcnormal(x, s_in, s_ext, idir, 1, time, geom, *lprobparm, lpmfdata);
-
-        rhoH(iv) = s_ext[RHOH];
-
-        // High
-      } else if (
-        (bc[idir + AMREX_SPACEDIM] == amrex::BCType::ext_dir) and
-        (iv[idir] > domhi[idir])) {
-
-        amrex::Real x[AMREX_SPACEDIM];
-        pelelm_bc_face_x(iv, idir, -1, geom, m_map_eval, x);
-
-        // Get the state on the first cell in the domain
-        auto iv_in = iv_3d;
-        iv_in[idir] = iv_in[idir] - 1;
-        const auto s_in = rhoH.cellData(iv_in[0], iv_in[1], iv_in[2]);
-
-        // bcnormal() is defined in pelelmex_prob.H in problem directory in
-        // /Exec
-        T::bcnormal(x, s_in, s_ext, idir, -1, time, geom, *lprobparm, lpmfdata);
-
-        rhoH(iv) = s_ext[RHOH];
       }
     }
   }

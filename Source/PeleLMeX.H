@@ -1553,6 +1553,15 @@ public:
   void reportTurbInflowMaps();
   void reportTurbInflowResolution();
 
+  // Preload the inflow velocity that PeleLMCCFillExtDirState reads from the
+  // ghost cells: synthetic turbulence and/or the recycled plane, zero where
+  // neither gives a value.
+  void preloadInflowVel(
+    amrex::MultiFab& a_vel,
+    const int vel_comp,
+    const int lev,
+    const amrex::Real a_time);
+
   void fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev);
 
   // Full-mode mass-flux control: rescale the injection buffer's normal
