@@ -343,9 +343,14 @@ public:
       const int a_incompressible,
       const int a_nAux,
       const int a_nGrowAdv,
-      const int a_nGrowMAC);
+      const int a_nGrowMAC,
+      const bool a_keepPrediction = false);
     amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
-      umac;                              // MAC face velocity
+      umac; // MAC face velocity
+    amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>>
+      umac_pred; // Predicted (unprojected) umac, kept over the SDC iterations
+                 // (empty unless a_keepPrediction)
+    bool macBetaSet = false; // MAC projector coefficients built for this step
     amrex::Vector<amrex::MultiFab> AofS; // Scalar advection term at t^(n+1/2)
     amrex::Vector<amrex::MultiFab>
       AofS_aux; // Scalar advection term for auxiliaries at t^(n+1/2)
@@ -708,6 +713,8 @@ public:
    * \param a_time time stamp to access the density used in the projection
    * \param advData container for the face-centered velocities umac
    * \param a_divu velocity divergence constraint (can be empty)
+   * The projector's coefficients (t^n density and dt) are built by the first
+   * call with a given advData and kept in the next ones
    */
   void macProject(
     const PeleLM::TimeStamp a_time,
@@ -763,7 +770,8 @@ public:
 
   /**
    * \brief Compute the cell-centereds diffusivity on all levels
-   * filling the specified container of Old or New LevelData
+   * filling the specified container of Old or New LevelData, and its
+   * viscosity visc_cc from the same transport evaluation
    * \param a_time either Old or New stamp
    */
   void calcDiffusivity(const PeleLM::TimeStamp a_time);
@@ -1851,12 +1859,15 @@ public:
   void loadActiveControlHistory();
   void getActiveControlLowT(amrex::Real& a_coft);
 
-  // Derived variable evaluation
+  // Derived variable evaluation. a_state optionally supplies an already
+  // filled state (m_nGrowState ghosts) so several derives can share one
+  // fillpatch (not used if a_name is a state variable).
   std::unique_ptr<amrex::MultiFab> derive(
     const std::string& a_name,
     const amrex::Real a_time,
     const int lev,
-    const int nGrow);
+    const int nGrow,
+    const amrex::MultiFab* a_state = nullptr);
   std::unique_ptr<amrex::MultiFab> deriveComp(
     const std::string& a_name,
     const amrex::Real a_time,

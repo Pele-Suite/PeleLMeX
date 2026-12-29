@@ -225,8 +225,7 @@ PeleLM::MLevaluate(
     // Cell-centered transport coefficients functions go through the level
     // data container. Simply copy once the later has been filled.
     // No LES component here - this is just molecular transport coeffs
-    calcViscosity(AmrNewTime);
-    calcDiffusivity(AmrNewTime);
+    calcDiffusivity(AmrNewTime); // also sets the viscosity
     for (int lev = 0; lev <= finest_level; ++lev) {
       auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
       amrex::MultiFab::Copy(
@@ -304,7 +303,6 @@ PeleLM::evaluateChemExtForces(
   fillPatchState(AmrOldTime);
 
   // compute t^{n} data
-  calcViscosity(AmrOldTime);
   calcDiffusivity(AmrOldTime);
   if (m_do_les) {
     calcTurbViscosity(AmrOldTime);
@@ -414,7 +412,6 @@ PeleLM::evaluateAdvectionTerms(
   fillPatchState(AmrOldTime);
 
   // compute t^{n} data
-  calcViscosity(AmrOldTime);
   calcDiffusivity(AmrOldTime);
   if (m_do_les) {
     calcTurbViscosity(AmrOldTime);

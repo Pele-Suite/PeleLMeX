@@ -309,29 +309,38 @@ PeleLM::macProject(
   BL_PROFILE("PeleLMeX::macProject()");
 
   const int has_divu = static_cast<int>(!a_divu.empty());
+  // The coefficients do not change over the SDC iterations of a step
+  const bool setBeta = !advData->macBetaSet || macproj->needInitialization();
+  advData->macBetaSet = true;
 
   // Get face rho inv
   auto bcRec = fetchBCRecArray(DENSITY, 1);
   amrex::Vector<amrex::Array<amrex::MultiFab, AMREX_SPACEDIM>> rho_inv(
     finest_level + 1);
-  for (int lev = 0; lev <= finest_level; ++lev) {
-    if (m_incompressible != 0) {
-      amrex::Real rhoInv = m_dt / (2.0 * m_rho);
-      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        rho_inv[lev][idim].define(
-          amrex::convert(grids[lev], amrex::IntVect::TheDimensionVector(idim)),
-          dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev));
-        rho_inv[lev][idim].setVal(rhoInv);
+  if (setBeta) {
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      if (m_incompressible != 0) {
+        amrex::Real rhoInv = m_dt / (2.0 * m_rho);
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+          rho_inv[lev][idim].define(
+            amrex::convert(
+              grids[lev], amrex::IntVect::TheDimensionVector(idim)),
+            dmap[lev], 1, 0, amrex::MFInfo(), Factory(lev));
+          rho_inv[lev][idim].setVal(rhoInv);
+        }
+      } else {
+        auto* ldata_p = getLevelDataPtr(lev, a_time);
+        constexpr int doZeroVisc = 0;
+        rho_inv[lev] =
+          getDiffusivity(lev, DENSITY, 1, doZeroVisc, {bcRec}, ldata_p->state);
+        for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
+          rho_inv[lev][idim].invert(m_dt / 2.0, 0);
+          rho_inv[lev][idim].FillBoundary(geom[lev].periodicity());
+        }
       }
-    } else {
-      auto* ldata_p = getLevelDataPtr(lev, a_time);
-      constexpr int doZeroVisc = 0;
-      rho_inv[lev] =
-        getDiffusivity(lev, DENSITY, 1, doZeroVisc, {bcRec}, ldata_p->state);
-      for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
-        rho_inv[lev][idim].invert(m_dt / 2.0, 0);
-        rho_inv[lev][idim].FillBoundary(geom[lev].periodicity());
-      }
+      // Mesh mapping: beta_i = (dt/2) . J / (fac_i^2 . rho) on face i (see
+      // the umac scaling below)
+      scaleFaceDiffusivityMapped(lev, rho_inv[lev]);
     }
   }
 
@@ -366,15 +375,12 @@ PeleLM::macProject(
         const auto& fac_ma = m_mesh_map->fac_fc(lev, idim).const_arrays();
         const auto& detJ_ma = m_mesh_map->detJ_fc(lev, idim).const_arrays();
         const auto& umac_ma = advData->umac[lev][idim].arrays();
-        const auto& rhoinv_ma = rho_inv[lev][idim].arrays();
         const int nc = idim;
         amrex::ParallelFor(
           advData->umac[lev][idim],
           [=] AMREX_GPU_DEVICE(int box_no, int i, int j, int k) noexcept {
-            const amrex::Real f = fac_ma[box_no](i, j, k, nc);
-            const amrex::Real dJ = detJ_ma[box_no](i, j, k);
-            umac_ma[box_no](i, j, k) *= dJ / f;
-            rhoinv_ma[box_no](i, j, k) *= dJ / (f * f);
+            umac_ma[box_no](i, j, k) *=
+              detJ_ma[box_no](i, j, k) / fac_ma[box_no](i, j, k, nc);
           });
       }
     }
@@ -411,8 +417,13 @@ PeleLM::macProject(
       macproj->getMLMG().setHypreOptionsNamespace(m_hypre_namespace_mac);
     }
 #endif
-  } else {
+  } else if (setBeta) {
     macproj->updateBeta(GetVecOfArrOfConstPtrs(rho_inv));
+  }
+  if (setBeta) {
+    // The projector has its own copy: free this one before the solve
+    amrex::Gpu::streamSynchronize();
+    rho_inv.clear();
   }
 
   // Closed chamber: the MacProjector forms div(umac) - rhs; check that the

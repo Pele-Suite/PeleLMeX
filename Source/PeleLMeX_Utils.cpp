@@ -6,6 +6,7 @@
 #ifdef AMREX_USE_EB
 #include <AMReX_EBFabFactory.H>
 #endif
+#include <functional>
 #include <limits>
 #include <memory>
 #include <sstream>
@@ -175,7 +176,8 @@ PeleLM::fluxDivergenceRD(
     amrex::MultiFab divTmp(
       grids[lev], dmap[lev], ncomp, nGrow_divTmp, amrex::MFInfo(),
       EBFactory(lev));
-    divTmp.setVal(0.0);
+    // The divergence below writes every valid cell: only zero the ghosts
+    divTmp.setBndry(0.0);
     if (intensiveFluxes != 0) { // Fluxes are intensive -> need area scaling in
                                 // div
       if (have_ebfluxes != 0) {
@@ -1108,7 +1110,8 @@ PeleLM::derive(
   const std::string& a_name,
   const amrex::Real a_time,
   const int lev,
-  const int nGrow)
+  const int nGrow,
+  const amrex::MultiFab* a_state)
 {
   BL_PROFILE("PeleLMeX::derive()");
   AMREX_ASSERT(nGrow >= 0);
@@ -1128,10 +1131,16 @@ PeleLM::derive(
     mf = std::make_unique<amrex::MultiFab>(
       grids[lev], dmap[lev], rec->numDerive(), nGrow, amrex::MFInfo(),
       Factory(lev));
-    std::unique_ptr<amrex::MultiFab> statemf =
-      fillPatchState(lev, a_time, m_nGrowState);
-    // Get pressure: TODO no fillpatch for pressure just yet, simply get new
-    // state
+    std::unique_ptr<amrex::MultiFab> statemf_filled;
+    if (a_state == nullptr) {
+      statemf_filled = fillPatchState(lev, a_time, m_nGrowState);
+      a_state = statemf_filled.get();
+    }
+    AMREX_ASSERT(a_state->nGrow() >= m_nGrowState);
+    // Pressure is not time-interpolated: it is the latest one, pi^{n+1/2},
+    // held in the new-time level data. All callers derive at m_cur_time,
+    // the new time, so this is the pressure of the step that produced the
+    // state.
     auto* ldata_p = getLevelDataPtr(lev, AmrNewTime);
     std::unique_ptr<amrex::MultiFab> reactmf;
     if (m_incompressible == 0 && m_do_react != 0) {
@@ -1151,7 +1160,7 @@ PeleLM::derive(
          ++mfi) {
       const amrex::Box& bx = mfi.growntilebox(nGrow);
       amrex::FArrayBox& derfab = (*mf)[mfi];
-      amrex::FArrayBox const& statefab = (*statemf)[mfi];
+      amrex::FArrayBox const& statefab = (*a_state)[mfi];
       amrex::FArrayBox const& reactfab = (*reactmf)[mfi];
       amrex::FArrayBox const& pressfab = ldata_p->press[mfi];
       rec->derFunc()(
@@ -1766,8 +1775,8 @@ PeleLM::checkProjectionCompatibility(
     sum_rhs += amrex::get<0>(r);
     sum_abs += amrex::get<1>(r);
   }
-  amrex::ParallelDescriptor::ReduceRealSum(sum_rhs);
-  amrex::ParallelDescriptor::ReduceRealSum(sum_abs);
+  amrex::ParallelDescriptor::ReduceRealSum(
+    {std::ref(sum_rhs), std::ref(sum_abs)});
 
   const amrex::Real resid = a_bdry_flux + a_rhs_sign * sum_rhs;
   const amrex::Real scale =
@@ -1896,12 +1905,10 @@ PeleLM::checkMACDivuMismatch(
   amrex::Real cnt = amrex::get<3>(hv);
   amrex::Real smax = amrex::get<4>(hv);
   amrex::Real jmax = amrex::get<5>(hv);
-  amrex::ParallelDescriptor::ReduceRealMax(dmax);
+  amrex::ParallelDescriptor::ReduceRealMax(
+    {std::ref(dmax), std::ref(smax), std::ref(jmax)});
   amrex::ParallelDescriptor::ReduceRealMin(dmin);
-  amrex::ParallelDescriptor::ReduceRealSum(dsum);
-  amrex::ParallelDescriptor::ReduceRealSum(cnt);
-  amrex::ParallelDescriptor::ReduceRealMax(smax);
-  amrex::ParallelDescriptor::ReduceRealMax(jmax);
+  amrex::ParallelDescriptor::ReduceRealSum({std::ref(dsum), std::ref(cnt)});
 
   if (cnt < 0.5) {
     amrex::Print() << "   ... DIVUCHECK lev " << a_lev << " " << a_who

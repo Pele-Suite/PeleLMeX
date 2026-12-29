@@ -84,7 +84,8 @@ PeleLM::Advance(const int is_initIter)
   std::unique_ptr<AdvanceAdvData> advData;
   advData = std::make_unique<AdvanceAdvData>(
     finest_level, grids, dmap, m_factory, m_incompressible, m_nAux, m_nGrowAdv,
-    m_nGrowMAC);
+    m_nGrowMAC,
+    (m_incompressible == 0) && (m_nSDCmax > 1) && !m_ext_sources_SDC);
 
   for (int lev = 0; lev <= finest_level; ++lev) {
     m_extSource[lev]->setVal(0.);
@@ -121,12 +122,13 @@ PeleLM::Advance(const int is_initIter)
   }
 
   // compute t^{n} data
-  calcViscosity(AmrOldTime);
   if (m_incompressible == 0) {
-    calcDiffusivity(AmrOldTime);
+    calcDiffusivity(AmrOldTime); // also sets the viscosity
 #ifdef PELE_USE_PLASMA
     poissonSolveEF(AmrOldTime);
 #endif
+  } else {
+    calcViscosity(AmrOldTime);
   }
   if (m_do_les) {
     calcTurbViscosity(AmrOldTime);
@@ -261,6 +263,9 @@ PeleLM::Advance(const int is_initIter)
         diffData,
         m_ext_sources_SDC ? GetVecOfConstPtrs(diffData->extSrc_np1)
                           : GetVecOfConstPtrs(m_extSource));
+    } else {
+      // calcDivU sets the viscosity of the final state with the diffusivity
+      calcViscosity(AmrNewTime);
     }
   }
   //----------------------------------------------------------------
@@ -271,10 +276,6 @@ PeleLM::Advance(const int is_initIter)
   amrex::Real VelAdvStart = 0.0;
   if (m_verbose > 1) {
     VelAdvStart = amrex::ParallelDescriptor::second();
-  }
-  // Re-evaluate viscosity only if scalar updated
-  if (m_incompressible == 0) {
-    calcViscosity(AmrNewTime);
   }
 
   // Compute t^{n+1/2} velocity advection term
@@ -426,8 +427,26 @@ PeleLM::oneSDC(
   if (m_verbose > 1) {
     MACStart = amrex::ParallelDescriptor::second();
   }
-  // Predict face velocity with Godunov
-  predictVelocity(advData);
+  // Predict face velocity with Godunov. The prediction only uses t^n data,
+  // so when advData keeps it (several SDC iterations, external sources not
+  // updated in them) it is done once and restored afterwards, as
+  // macProject overwrites umac.
+  const bool keepPrediction = !advData->umac_pred.empty();
+  if (sdcIter == 1 || !keepPrediction) {
+    predictVelocity(advData);
+  }
+  if (keepPrediction && sdcIter == m_nSDCmax) {
+    // Last use: move instead of copying, which frees the old umac, so the
+    // kernels using it must be done
+    amrex::Gpu::streamSynchronize();
+    advData->umac = std::move(advData->umac_pred);
+  } else if (keepPrediction) {
+    auto& dst = (sdcIter == 1) ? advData->umac_pred : advData->umac;
+    const auto& src = (sdcIter == 1) ? advData->umac : advData->umac_pred;
+    for (int lev = 0; lev <= finest_level; ++lev) {
+      amrex::LocalCopy(dst[lev], src[lev], 0, 0, 1, src[lev][0].nGrowVect());
+    }
+  }
 
   // Create S^{n+1/2} by fillpatching t^{n} and t^{np1,k}
   createMACRHS(advData);
