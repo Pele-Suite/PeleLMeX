@@ -41,9 +41,10 @@ PeleLM::initActiveControl()
     amrex::Error("active_control.tau MUST be set when using active_control");
   }
 
-  if (m_ctrl_flameDir > 2) {
+  if (m_ctrl_flameDir < 0 || m_ctrl_flameDir >= AMREX_SPACEDIM) {
     amrex::Error(
-      "active_control.flow_dir MUST be 0, 1 or 2 for X, Y and Z resp.");
+      "active_control.flow_dir MUST be 0, 1 or 2 (3D only) for X, Y and Z "
+      "resp.");
   }
 
   // The fuel-based control takes the inflow fuel density from bcnormal, which

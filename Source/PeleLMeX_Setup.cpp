@@ -2150,17 +2150,24 @@ PeleLM::evaluateSetup()
       the_same_box);
   }
 
-  // cell-centered transport coefficients
+  // cell-centered transport coefficients, with the Soret ones if used
   {
-    amrex::Vector<std::string> var_names(NUM_SPECIES + 2);
+    const int ncomp =
+      (m_use_soret != 0) ? 2 * NUM_SPECIES + 2 : NUM_SPECIES + 2;
+    amrex::Vector<std::string> var_names(ncomp);
     for (int n = 0; n < NUM_SPECIES; ++n) {
       var_names[n] = "rhoD(" + spec_names[n] + ")";
     }
     var_names[NUM_SPECIES] = "Lambda";
     var_names[NUM_SPECIES + 1] = "Mu";
+    if (m_use_soret != 0) {
+      for (int n = 0; n < NUM_SPECIES; ++n) {
+        var_names[NUM_SPECIES + 2 + n] = "rhoTheta(" + spec_names[n] + ")";
+      }
+    }
     evaluate_lst.add(
-      "transportCC", amrex::IndexType::TheCellType(), NUM_SPECIES + 2,
-      var_names, the_same_box);
+      "transportCC", amrex::IndexType::TheCellType(), ncomp, var_names,
+      the_same_box);
   }
 }
 
