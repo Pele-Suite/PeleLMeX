@@ -434,7 +434,13 @@ PeleLM::oneSDC(
   // updated in them) it is done once and restored afterwards, as
   // macProject overwrites umac.
   const bool keepPrediction = !advData->umac_pred.empty();
-  if (keepPrediction && sdcIter > 1) {
+  if (keepPrediction && sdcIter == m_nSDCmax) {
+    // Last use: take the kept prediction instead of copying it, which also
+    // frees its memory. The kernels using the old umac must be done first.
+    amrex::Gpu::streamSynchronize();
+    advData->umac = std::move(advData->umac_pred);
+    advData->umac_pred.clear();
+  } else if (keepPrediction && sdcIter > 1) {
     for (int lev = 0; lev <= finest_level; ++lev) {
       for (int idim = 0; idim < AMREX_SPACEDIM; ++idim) {
         amrex::MultiFab::Copy(
