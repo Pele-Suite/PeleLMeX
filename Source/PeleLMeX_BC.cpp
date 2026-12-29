@@ -1369,23 +1369,19 @@ PeleLM::zeroRecyclingInflowGhostVel(
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
   for (amrex::MFIter mfi(a_vel); mfi.isValid(); ++mfi) {
-    const amrex::Box& vbx = mfi.validbox();
-    const amrex::Box& gbx = mfi.fabbox();
-    if (zero_lo && vbx.smallEnd(idir) == domain.smallEnd(idir)) {
-      amrex::Box lobx = gbx;
-      lobx.setBig(idir, vbx.smallEnd(idir) - 1);
-      if (lobx.ok()) {
-        a_vel[mfi].setVal<amrex::RunOn::Device>(
-          0.0, lobx, vel_comp, AMREX_SPACEDIM);
-      }
+    // Not only the boxes abutting the face: one that starts a few cells inside
+    // it has ghost cells beyond it too
+    amrex::Box lobx = mfi.fabbox();
+    lobx.setBig(idir, domain.smallEnd(idir) - 1);
+    if (zero_lo && lobx.ok()) {
+      a_vel[mfi].setVal<amrex::RunOn::Device>(
+        0.0, lobx, vel_comp, AMREX_SPACEDIM);
     }
-    if (zero_hi && vbx.bigEnd(idir) == domain.bigEnd(idir)) {
-      amrex::Box hibx = gbx;
-      hibx.setSmall(idir, vbx.bigEnd(idir) + 1);
-      if (hibx.ok()) {
-        a_vel[mfi].setVal<amrex::RunOn::Device>(
-          0.0, hibx, vel_comp, AMREX_SPACEDIM);
-      }
+    amrex::Box hibx = mfi.fabbox();
+    hibx.setSmall(idir, domain.bigEnd(idir) + 1);
+    if (zero_hi && hibx.ok()) {
+      a_vel[mfi].setVal<amrex::RunOn::Device>(
+        0.0, hibx, vel_comp, AMREX_SPACEDIM);
     }
   }
 }
@@ -2366,22 +2362,21 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
         shifted_fluct, 0, vel_comp, AMREX_SPACEDIM, 0, nGrowDest);
 
       // (3) Locally replicate the now-filled innermost layer into the deeper
-      //     (nGrowDest - 1) layers, only for a_vel FABs whose valid region
-      //     touches this domain face. No MPI.
+      //     layers of the a_vel FABs that extend beyond this domain face.
+      //     No MPI.
       if (nGrowDest > 1) {
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
         for (amrex::MFIter mfi(a_vel); mfi.isValid(); ++mfi) {
           const amrex::Box& valid = mfi.validbox();
-          const bool abuts =
-            is_lo ? (valid.smallEnd(planeDir) == domain.smallEnd(planeDir))
-                  : (valid.bigEnd(planeDir) == domain.bigEnd(planeDir));
-          if (!abuts) {
-            continue;
-          }
-
           amrex::FArrayBox& fab = a_vel[mfi];
+
+          // Number of layers this FAB has beyond the face: nGrowDest if its
+          // valid region touches it, fewer if it starts inside
+          const int nlayers =
+            is_lo ? domain.smallEnd(planeDir) - fab.box().smallEnd(planeDir)
+                  : fab.box().bigEnd(planeDir) - domain.bigEnd(planeDir);
 
           // Source slice: the freshly-filled innermost grow layer, with the
           // FAB's valid transverse extent (which is the extent ParallelCopy
@@ -2390,7 +2385,7 @@ PeleLM::fillFromRecyclingPlane(amrex::MultiFab& a_vel, int vel_comp, int lev)
           src_slice.setSmall(planeDir, innermost_target);
           src_slice.setBig(planeDir, innermost_target);
 
-          for (int g = 2; g <= nGrowDest; ++g) {
+          for (int g = 2; g <= nlayers; ++g) {
             const int target = innermost_target + step * (g - 1);
             amrex::Box dst_slice = src_slice;
             dst_slice.setSmall(planeDir, target);
