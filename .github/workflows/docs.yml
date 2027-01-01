@@ -27,6 +27,6 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: Pele-Suite/PelePhysics/.github/workflows/pele-docs.yml@8e9f1fd8cc60a2c84da12dbeccc22d4a55e08c84
+    uses: Pele-Suite/PelePhysics/.github/workflows/pele-docs.yml@6434d0487c2dc3ff30a5aa09d1e2d8070ca97bad
     with:
       site: html

@@ -21,14 +21,14 @@ jobs:
       actions: read
       contents: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@8e9f1fd8cc60a2c84da12dbeccc22d4a55e08c84
+    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@6434d0487c2dc3ff30a5aa09d1e2d8070ca97bad
   # The hypre install of PeleLMeX-CI's hypre Tests (.github/scripts/install_hypre.sh)
   KeepHypre:
     permissions:
       actions: read
       contents: read
     # The submodule's commit: bump the two together.
-    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@8e9f1fd8cc60a2c84da12dbeccc22d4a55e08c84
+    uses: Pele-Suite/PelePhysics/.github/workflows/keep-caches.yml@6434d0487c2dc3ff30a5aa09d1e2d8070ca97bad
     with:
       key-prefix: hypre-
       path: ~/.cache/hypre-install
